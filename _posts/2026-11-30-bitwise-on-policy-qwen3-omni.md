@@ -10,14 +10,6 @@ toc:
   sidebar: left
 ---
 
-{% comment %}
-PREVIEW. Title is a placeholder.
-The figures are inline SVGs in _includes/zero_diff/, generated from the run metrics of E36.
-Liquid comments like "E12" name the entry of the experiment log (0diff_verl_omni_pr_log.md in the verl-omni
-checkout) a number comes from; "RFC" is verl-omni issue 637. They are not rendered.
-Sentences about what I expected or felt are placeholders for the author to make true.
-{% endcomment %}
-
 > **TL;DR**
 >
 > - **The problem.** On the 48-layer Qwen3-Omni thinker, with the same weights, the same tokens and already the same attention kernel on both sides, the trainer and the sampler disagreed on the log-prob of 2345–2902 response tokens per step, by up to 0.79 nats.
@@ -27,7 +19,7 @@ Sentences about what I expected or felt are placeholders for the author to make 
 
 Load the same weights into a trainer and a sampler. Feed both the same tokens. Ask each one for the log-probability of the next token. Do you get the same number?
 
-I would have guessed yes. For the Qwen3-Omni thinker, trained with Hugging Face Transformers under FSDP2 in [verl-omni](https://github.com/verl-project/verl-omni) and sampled with [vLLM-Omni](https://github.com/vllm-project/vllm-omni), the answer was no. On a 4-layer cut of the model every one of 8192 compared tokens came back different.{% comment %} RFC {% endcomment %} On the full 48 layers, after I had already put the same attention kernel on both sides, it was still 2345 to 2902 tokens per step out of roughly 3.2k to 4.0k, and for the worst token the two engines were 0.79 nats apart.{% comment %} E12 {% endcomment %} That is a factor of 2.2 in probability.
+The intuitive answer is yes. For the Qwen3-Omni thinker, trained with Hugging Face Transformers under FSDP2 in [verl-omni](https://github.com/verl-project/verl-omni) and sampled with [vLLM-Omni](https://github.com/vllm-project/vllm-omni), the answer was no. On a 4-layer cut of the model every one of 8192 compared tokens came back different. On the full 48 layers, after I had already put the same attention kernel on both sides, it was still 2345 to 2902 tokens per step out of roughly 3.2k to 4.0k, and for the worst token the two engines were 0.79 nats apart. That is a factor of 2.2 in probability.
 
 Why does that matter? PPO-style methods need the log-prob of each sampled token under the "old" policy. You can take the number the sampler reported, and then the ratio in the loss does not start at one. Or you can recompute it with the trainer, as verl does by default, and then the tokens were not drawn from the distribution you call the old policy. Either way the method is told it is on-policy while the arithmetic says otherwise.
 
@@ -50,7 +42,7 @@ The mode also comes with a contract. Temperature 1, no top-p or top-k, no prefix
 
 ## Where the two sides diverge
 
-Before fixing anything I fed the same input to each operator on both sides and compared the outputs.{% comment %} RFC {% endcomment %}
+Before fixing anything I fed the same input to each operator on both sides and compared the outputs.
 
 | Operator                                                          | HF actor vs vLLM-Omni rollout                                                                                        |
 | ----------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
@@ -62,13 +54,13 @@ Before fixing anything I fed the same input to each operator on both sides and c
 | attention                                                         | HF defaults to FlashAttention-2, vLLM picks FlashAttention-3 on Hopper: 240 of 304 tokens differ end to end          |
 | MoE                                                               | the selected experts are identical; the routing weights are rounded at a different point and the expert GEMM differs |
 
-Two things stood out. The big matrix multiplies, which I expected to be the problem, were already equal. And the differences that remained were not bugs on either side. They were choices: where to round, which kernel to call, whether to fuse two operations.
+Two things stood out. The big matrix multiplies, the obvious suspects, were already equal. And the differences that remained were not bugs on either side. They were choices: where to round, which kernel to call, whether to fuse two operations.
 
-There was a second, less obvious problem. Is the trainer even consistent with itself? It was not: packing the same sequence after a different one moved its log-probs by 3.3e-2.{% comment %} RFC {% endcomment %} vLLM under `VLLM_BATCH_INVARIANT=1` was self-consistent, decode against prefill and alone against a batch of 32. That made the rollout a valid target to aim at, and it meant the trainer needed batch-invariant operators too.
+There was a second, less obvious problem. Is the trainer even consistent with itself? It was not: packing the same sequence after a different one moved its log-probs by 3.3e-2. vLLM under `VLLM_BATCH_INVARIANT=1` was self-consistent, decode against prefill and alone against a batch of 32. That made the rollout a valid target to aim at, and it meant the trainer needed batch-invariant operators too.
 
 ## Aligning both sides
 
-The designs I had read pick one engine as the reference: the inference kernels define every value, and the trainer wraps them. I ended up somewhere else. **Each difference is fixed on the side that owns it, and the Transformers layers keep their own `forward`.**
+One way to do this is to pick one engine as the reference: the inference kernels define every value, and the trainer wraps them. This work splits it differently. **Each difference is fixed on the side that owns it, and the Transformers layers keep their own `forward`.**
 
 <figure class="zd-fig">
 {% include zero_diff/ownership.svg %}
@@ -80,7 +72,7 @@ The trainer moves toward the sampler where the sampler runs a kernel that cannot
 - **Attention.** An attention function registered with Transformers' `AttentionInterface` calls the FlashAttention-3 varlen kernel, the one vLLM runs on Hopper. It derives the sequence boundaries from the packed position ids.
 - **MoE experts.** An experts implementation registered with `ExpertsInterface` returns the output of vLLM's `fused_experts` kernel. More on its gradient below.
 - **Rope frequencies.** A replacement rotary embedding multiplies positions and inverse frequencies elementwise in fp32, as the rollout does.
-- **Log-prob formula.** fp32 `log_softmax` over the full vocabulary, then gather: the formula the vLLM sampler uses. verl's two existing branches were not bitwise equal to it; 4096 of 4096 and 559 of 4096 tokens differed.{% comment %} RFC {% endcomment %}
+- **Log-prob formula.** fp32 `log_softmax` over the full vocabulary, then gather: the formula the vLLM sampler uses. verl's two existing branches were not bitwise equal to it; 4096 of 4096 and 559 of 4096 tokens differed.
 
 The sampler moves toward the trainer where the difference is only operation order:
 
@@ -88,11 +80,11 @@ The sampler moves toward the trainer where the difference is only operation orde
 
 Why split it this way instead of moving everything to one side? Rewriting the trainer's norm and routing to mimic fused inference kernels would have meant a second copy of the model code to maintain. Asking the sampler to follow a different rounding order for four cheap operators was the smaller change, and it left the expensive kernels, attention and the experts, exactly as vLLM ships them.
 
-The rope piece taught me how small a cause can be. Casting the model to bf16 also rounds Hugging Face's inverse-frequency buffer to bf16, while the rollout keeps it in fp32. With that one buffer wrong, 1724 of 1728 tokens mismatched on a tiny model.{% comment %} E7 {% endcomment %} The replacement stores the frequencies as int32 bits so the cast cannot touch them.
+The rope piece shows how small a cause can be. Casting the model to bf16 also rounds Hugging Face's inverse-frequency buffer to bf16, while the rollout keeps it in fp32. With that one buffer wrong, 1724 of 1728 tokens mismatched on a tiny model. The replacement stores the frequencies as int32 bits so the cast cannot touch them.
 
 ## Forward from one kernel, gradient from another
 
-Here is the question I get asked first: if the trainer's forward now runs inference kernels, how does it train?
+The first question this raises: if the trainer's forward now runs inference kernels, how does it train?
 
 The observation that makes this tractable is that 0-diff constrains the **forward values only**. The backward pass is not compared with anything, so it does not have to be bitwise equal to anything. Each piece gets its gradient in whatever way is correct and cheap:
 
@@ -119,7 +111,7 @@ class _ValueWithGradientOf(torch.autograd.Function):
         return grad_output, None
 ```
 
-Is that gradient "right"? It is the exact gradient of `grouped_mm` at the same inputs, and the two forwards differ only by rounding. As a sanity check on the same idea for attention, gradients with the registered kernel were within 1.4e-3 to 2.0e-2 relative L2 of Hugging Face's sdpa path, the same range as Hugging Face's own eager path against sdpa.{% comment %} RFC {% endcomment %} The price is that the experts run twice per MoE layer whenever gradients are needed.
+Is that gradient "right"? It is the exact gradient of `grouped_mm` at the same inputs, and the two forwards differ only by rounding. As a sanity check on the same idea for attention, gradients with the registered kernel were within 1.4e-3 to 2.0e-2 relative L2 of Hugging Face's sdpa path, the same range as Hugging Face's own eager path against sdpa. The price is that the experts run twice per MoE layer whenever gradients are needed.
 
 ## LoRA
 
@@ -129,9 +121,9 @@ Not for free. With merged LoRA the sampler receives plain weights `W + B @ A * s
 
 The fix is to make the trainer's LoRA linears forward with the merged weight, so both sides run one linear on one weight. The gradient still reaches `A` and `B`, because the merge is part of the autograd graph.
 
-That was the plan, and on a tiny model it worked. On the 48-layer model it failed with thousands of mismatches per step.{% comment %} E24 {% endcomment %} What was different? I went through three hypotheses. Two were wrong, and offline experiments ruled them out: a matmul computed in row shards is bitwise equal to the whole one, and so is a product of sharded tensors. The third held:
+That was the plan, and on a tiny model it worked. On the 48-layer model it failed with thousands of mismatches per step. What was different? I went through three hypotheses. Two were wrong, and offline experiments ruled them out: a matmul computed in row shards is bitwise equal to the whole one, and so is a product of sharded tensors. The third held:
 
-**The same bf16 matmul gives different results on CPU and on GPU.** For a rank-32 `B @ A` of the size of a real projection, 179 of 8,388,608 elements differed. In fp32, none did.{% comment %} E24 {% endcomment %}
+**The same bf16 matmul gives different results on CPU and on GPU.** For a rank-32 `B @ A` of the size of a real projection, 179 of 8,388,608 elements differed. In fp32, none did.
 
 With parameter offload, the adapter shards sit on the CPU when weights are exported, so the sampler was getting a merge computed on CPU while the trainer's forward merged on GPU. About two hundred elements per projection, each off by one bf16 step, were enough.
 
@@ -153,7 +145,7 @@ def _tensor_parallel_sum(partials: list[torch.Tensor]) -> torch.Tensor:
     return total.to(partials[0].dtype)
 ```
 
-The column-parallel layers, q/k/v, the embedding and `lm_head`, needed no change. And the control behaves as it should: with a TP=4 rollout and a trainer that sums over 2 ranks, 2524 to 2625 tokens per step mismatch.{% comment %} E32 {% endcomment %}
+The column-parallel layers, q/k/v, the embedding and `lm_head`, needed no change. And the control behaves as it should: with a TP=4 rollout and a trainer that sums over 2 ranks, 2524 to 2625 tokens per step mismatch.
 
 One hardware condition is worth knowing. Above two ranks the GPUs have to be fully connected, otherwise vLLM does not use its fixed-order all-reduce.
 
@@ -163,8 +155,6 @@ One hardware condition is worth knowing. Above two ranks the GPUs have to be ful
 {% include zero_diff/mismatch.svg %}
 <figcaption>Figure 2. Response tokens whose log-prob differs between rollout and actor, per training step, with a TP=2 rollout. Mode off keeps the FlashAttention-3 kernel on the actor and switches everything else off.</figcaption>
 </figure>
-
-{% comment %} Figure 2: E36 {% endcomment %}
 
 Every row is the 48-layer thinker (31.72B parameters, 28.99B of them in the experts) on H20 GPUs, with CUDA graphs on the rollout.
 
@@ -177,9 +167,7 @@ Every row is the 48-layer thinker (31.72B parameters, 28.99B of them in the expe
 | LoRA, full-parameter frozen and trainable                              | 4          | 10               | 0                          |                      |
 | LoRA, full-parameter frozen and trainable, every response 1,024 tokens | 2          | 7 per run        | 0                          | 29259–30438 per step |
 
-{% comment %} rows: E12; E32 A; E33; E24/E31 with the mode-off LoRA arms of E32 C; E32 B; E36 and E38. {% endcomment %}
-
-Is a run at a small learning rate a trivial test, though? It is a fair worry. At the recipe's learning rate of 3e-6 with bf16 weights, only 1.38% to 3.92% of the expert elements change at each sync, each by one bf16 step.{% comment %} E32 {% endcomment %} So I also ran at 1e-4, where 38.8% to 79.0% change, and the count stayed at zero.
+Is a run at a small learning rate a trivial test, though? It is a fair worry. At the recipe's learning rate of 3e-6 with bf16 weights, only 1.38% to 3.92% of the expert elements change at each sync, each by one bf16 step. So I also ran at 1e-4, where 38.8% to 79.0% change, and the count stayed at zero.
 
 TP=4 was measured on a single 4×H20 machine with every pair of GPUs connected by NVLink.
 
@@ -207,24 +195,22 @@ The same numbers as a table, in seconds. "Natural length" is about 3,300 respons
 | Full-parameter, experts trainable, 1,024 tokens, recipe memory layout | mode off           | 78.24 | 9.90       | 19.76        | 26.09        | 22.22       |
 |                                                                       | mode on            | 82.41 | 19.84      | 17.69        | 23.45        | 21.14       |
 
-{% comment %} E36; last two rows E38 {% endcomment %}
-
 "Mode off" is the same recipe with `true_on_policy=False` and batch invariance off on both sides. The actor keeps the FlashAttention-3 kernel, so the control differs from the mode in the alignment work only, not in the attention kernel.
 
-So where does the time go? **Into generation, and only there.** The rollout is 1.8 to 2.0 times slower with the mode on. A standalone rollout benchmark at TP=2 puts most of that on vLLM's batch-invariant mode rather than on the Hugging Face-order operators: 3243 tokens/s by default, 1749 with batch invariance alone, 1497 with both.{% comment %} E32 C {% endcomment %}
+So where does the time go? **Into generation, and only there.** The rollout is 1.8 to 2.0 times slower with the mode on. A standalone rollout benchmark at TP=2 puts most of that on vLLM's batch-invariant mode rather than on the Hugging Face-order operators: 3243 tokens/s by default, 1749 with batch invariance alone, 1497 with both.
 
-And the trainer? I expected it to pay for running the experts twice. It did not show up: both the old log-prob pass and the actor update were a little faster with the mode on in every pair. I have not profiled why.
+And the trainer? Running the experts twice should cost something. It did not show up: both the old log-prob pass and the actor update were a little faster with the mode on in every pair. I have not profiled why.
 
 What does that add up to for a whole step? It depends on how much of the step is generation.
 
 - **Rollout-heavy steps** (every response forced to 1,024 tokens): 16% longer with LoRA, 20% longer with full-parameter training and frozen experts, and 5% longer with trainable experts under the recipe's memory layout. That layout offloads parameters and optimizer state to the CPU between phases, so the three trainer-side phases take 62 to 68 s of a roughly 80 s step and the same extra generation time weighs less.
 - **With `bypass_mode`** (LoRA): 11% longer instead of 16%. Once the two sides are bitwise equal, recomputing the old log-probs on the trainer returns the numbers the sampler already reported, so the pass can be skipped. That saves 1.1 to 1.6 s per step here.
-- **Short responses, LoRA**: the step is 1.4 s _shorter_ with the mode on. Is bitwise equality somehow faster? No. I timed the weight sync piece by piece, and the whole gap is in one place: merging the adapters into the base weights takes 2.6 s per sync with the mode off and 0.4 s with it on.{% comment %} E37 {% endcomment %} The mode merges whole tensors in bf16 on the GPU, while the default export follows PEFT's merge on each rank's shards. The receiving side takes the same time either way. So the saving belongs to that merge path, not to on-policy training, and it also sits inside the LoRA figure above: with weight sync left out of both arms, the rollout-heavy LoRA step is 35% longer rather than 16%.
-- **Short responses, full-parameter**: there is no merge to save on, and the step is 1.4 s longer with the mode on, 11.93 s against 10.53 s.{% comment %} E37, measured with the sync timers in place {% endcomment %}
+- **Short responses, LoRA**: the step is 1.4 s _shorter_ with the mode on. Is bitwise equality somehow faster? No. I timed the weight sync piece by piece, and the whole gap is in one place: merging the adapters into the base weights takes 2.6 s per sync with the mode off and 0.4 s with it on. The mode merges whole tensors in bf16 on the GPU, while the default export follows PEFT's merge on each rank's shards. The receiving side takes the same time either way. So the saving belongs to that merge path, not to on-policy training, and it also sits inside the LoRA figure above: with weight sync left out of both arms, the rollout-heavy LoRA step is 35% longer rather than 16%.
+- **Short responses, full-parameter**: there is no merge to save on, and the step is 1.4 s longer with the mode on, 11.93 s against 10.53 s.
 
-One measurement trap is worth passing on. The trainer checks for finished rollouts every 2 s by default, so the generation time it reports is rounded up to a multiple of 2 s. My first set of runs said 2.03 s against 4.03 s for the short workload, which could have meant almost any real difference. The numbers above were measured with a 0.05 s poll, and all but one arm came out 0.6 to 1.6 s shorter per step than under the default.{% comment %} E35, E36 {% endcomment %}
+One measurement trap is worth passing on. The trainer checks for finished rollouts every 2 s by default, so the generation time it reports is rounded up to a multiple of 2 s. My first set of runs said 2.03 s against 4.03 s for the short workload, which could have meant almost any real difference. The numbers above were measured with a 0.05 s poll, and all but one arm came out 0.6 to 1.6 s shorter per step than under the default.
 
-Two older measurements cover what the table does not, both taken with the 2 s poll and short responses, one run each. With the experts trainable and the recipe's memory layout at TP=2, a short-response step took 56.29 s with the mode off and 55.61 s with it on, and single steps ranged from 54.0 to 57.4 s. With a TP=1 rollout, LoRA took 12.89 s both ways, and full-parameter training with frozen experts took 10.70 s off against 14.48 s on.{% comment %} E33; E32 C {% endcomment %}
+Two older measurements cover what the table does not, both taken with the 2 s poll and short responses, one run each. With the experts trainable and the recipe's memory layout at TP=2, a short-response step took 56.29 s with the mode off and 55.61 s with it on, and single steps ranged from 54.0 to 57.4 s. With a TP=1 rollout, LoRA took 12.89 s both ways, and full-parameter training with frozen experts took 10.70 s off against 14.48 s on.
 
 ## Keeping it at zero
 
