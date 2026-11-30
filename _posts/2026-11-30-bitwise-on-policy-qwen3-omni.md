@@ -215,7 +215,8 @@ What does that add up to for a whole step?
 
 - **Rollout-heavy steps** (every response forced to 1,024 tokens): 16% longer with LoRA, 20% longer with full-parameter training.
 - **With `bypass_mode`** (LoRA): 11% longer instead of 16%. Once the two sides are bitwise equal, recomputing the old log-probs on the trainer returns the numbers the sampler already reported, so the pass can be skipped. That saves 1.1 to 1.6 s per step here.
-- **Short responses**: the step is 1.4 s _shorter_ with the mode on. I would not read that as a speed-up. The control spends 2.4 s more in weight sync, where with LoRA the two modes export the weights through different merge paths, and I have not looked into how much each path costs. Leaving weight sync out of both arms, the step is 17% longer with the mode on, and 29% to 35% longer on the rollout-heavy workloads.
+- **Short responses, LoRA**: the step is 1.4 s _shorter_ with the mode on. Is bitwise equality somehow faster? No. I timed the weight sync piece by piece, and the whole gap is in one place: merging the adapters into the base weights takes 2.6 s per sync with the mode off and 0.4 s with it on.{% comment %} E37 {% endcomment %} The mode merges whole tensors in bf16 on the GPU, while the default export follows PEFT's merge on each rank's shards. The receiving side takes the same time either way. So the saving belongs to that merge path, not to on-policy training, and it also sits inside the LoRA figure above: with weight sync left out of both arms, the rollout-heavy LoRA step is 35% longer rather than 16%.
+- **Short responses, full-parameter**: there is no merge to save on, and the step is 1.4 s longer with the mode on, 11.93 s against 10.53 s.{% comment %} E37, measured with the sync timers in place {% endcomment %}
 
 One measurement trap is worth passing on. The trainer checks for finished rollouts every 2 s by default, so the generation time it reports is rounded up to a multiple of 2 s. My first set of runs said 2.03 s against 4.03 s for the short workload, which could have meant almost any real difference. The numbers above were measured with a 0.05 s poll, and all but one arm came out 0.6 to 1.6 s shorter per step than under the default.{% comment %} E35, E36 {% endcomment %}
 
@@ -237,7 +238,7 @@ The equal GEMMs deserve the same caution. They came out bitwise equal in every r
 - Multimodal inputs. The mode covers text-only prompts, and the actor raises on a batch with image, video or audio features.
 - GPUs other than Hopper.
 - Repeated runs. Most arms ran once.
-- Where two timing differences come from: the mode-off control spends longer in weight sync, and the trainer-side passes are slightly faster with the mode on. Both are measured in [Cost](#cost) and neither is explained.
+- Where two timing differences come from. In the rollout-heavy full-parameter runs the control spent 1.2 s longer in weight sync, which did not show up with short responses. And the trainer-side passes are slightly faster with the mode on. Both are measured in [Cost](#cost) and neither is explained.
 - TP values other than 1, 2 and 4.
 
 ## Status and thanks
