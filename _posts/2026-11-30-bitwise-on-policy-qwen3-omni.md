@@ -5,7 +5,7 @@ description: How the trainer and the sampler were made to compute the same log-p
 date: 2026-11-30
 categories: deep-dive
 tags: rl-post-training verl vllm numerics
-og_image: /assets/img/zero_diff/og.png
+og_image: https://cr-gao.github.io/assets/img/zero_diff/og.png
 toc:
   sidebar: left
 ---
