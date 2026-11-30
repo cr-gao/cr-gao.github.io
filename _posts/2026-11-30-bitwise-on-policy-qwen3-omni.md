@@ -22,7 +22,7 @@ Sentences about what I expected or felt are placeholders for the author to make 
 > - **The problem.** On the 48-layer Qwen3-Omni thinker, with the same weights, the same tokens and already the same attention kernel on both sides, the trainer and the sampler disagreed on the log-prob of 2345–2902 response tokens per step, by up to 0.79 nats.
 > - **The result.** With `true_on_policy=true` the count is 0: raw log-probs compared element by element, no tolerance, at every step, after real optimizer updates and weight syncs.
 > - **The coverage.** Full-parameter and LoRA training, rollout tensor parallelism 1, 2 and 4.
-> - **The cost.** On a rollout-heavy step with a TP=2 rollout, 16% more wall-clock with LoRA and 20% with full-parameter training. Generation is 1.8 to 2.0 times slower; the trainer side is not slower. Details and caveats in [Cost](#cost).
+> - **The cost.** Only the sampler gets slower, by 1.8 to 2.0 times, so the cost depends on how much of a step is generation. Measured whole-step time ranges from no measurable change to 20% longer on a rollout-heavy workload. Details and caveats in [Cost](#cost).
 
 Load the same weights into a trainer and a sampler. Feed both the same tokens. Ask each one for the log-probability of the next token. Do you get the same number?
 
@@ -187,23 +187,25 @@ What does a training step cost with the mode on? I only report whole-step time h
 
 <figure class="zd-fig">
 {% include zero_diff/step_time.svg %}
-<figcaption>Figure 3. Whole-step time by phase. 48-layer thinker, TP=2 rollout on two H20 GPUs, 16 prompts × 2 samples per step, one run per arm.</figcaption>
+<figcaption>Figure 3. Whole-step time by phase. 48-layer thinker, TP=2 rollout, 16 prompts × 2 samples per step, one run per arm. The first three groups run on two H20 GPUs with the rollout engine kept loaded. The last one uses the recipe's memory layout on four GPUs, where training and generation take turns on the GPU memory, and has its own scale.</figcaption>
 </figure>
 
 The same numbers as a table, in seconds. "Natural length" is about 3,300 response tokens per step; "1,024 tokens" forces every response to the length limit, 32,768 response tokens per step.
 
-| Workload                                     | Arm                | Step  | Generation | Old log-prob | Actor update | Weight sync |
-| -------------------------------------------- | ------------------ | ----- | ---------- | ------------ | ------------ | ----------- |
-| LoRA, natural length                         | mode off           | 12.57 | 1.81       | 1.36         | 2.70         | 6.40        |
-|                                              | mode on            | 11.20 | 3.32       | 1.24         | 2.37         | 3.96        |
-|                                              | on + `bypass_mode` | 10.06 | 3.50       | 0.05         | 2.42         | 3.80        |
-| LoRA, 1,024 tokens                           | mode off           | 29.37 | 10.99      | 2.52         | 8.56         | 7.02        |
-|                                              | mode on            | 34.18 | 21.41      | 1.84         | 6.62         | 4.03        |
-|                                              | on + `bypass_mode` | 32.54 | 21.59      | 0.05         | 6.73         | 3.89        |
-| Full-parameter, experts frozen, 1,024 tokens | mode off           | 28.32 | 11.10      | 2.54         | 9.62         | 4.78        |
-|                                              | mode on            | 34.05 | 20.82      | 1.80         | 7.53         | 3.62        |
+| Workload                                                              | Arm                | Step  | Generation | Old log-prob | Actor update | Weight sync |
+| --------------------------------------------------------------------- | ------------------ | ----- | ---------- | ------------ | ------------ | ----------- |
+| LoRA, natural length                                                  | mode off           | 12.57 | 1.81       | 1.36         | 2.70         | 6.40        |
+|                                                                       | mode on            | 11.20 | 3.32       | 1.24         | 2.37         | 3.96        |
+|                                                                       | on + `bypass_mode` | 10.06 | 3.50       | 0.05         | 2.42         | 3.80        |
+| LoRA, 1,024 tokens                                                    | mode off           | 29.37 | 10.99      | 2.52         | 8.56         | 7.02        |
+|                                                                       | mode on            | 34.18 | 21.41      | 1.84         | 6.62         | 4.03        |
+|                                                                       | on + `bypass_mode` | 32.54 | 21.59      | 0.05         | 6.73         | 3.89        |
+| Full-parameter, experts frozen, 1,024 tokens                          | mode off           | 28.32 | 11.10      | 2.54         | 9.62         | 4.78        |
+|                                                                       | mode on            | 34.05 | 20.82      | 1.80         | 7.53         | 3.62        |
+| Full-parameter, experts trainable, 1,024 tokens, recipe memory layout | mode off           | 78.24 | 9.90       | 19.76        | 26.09        | 22.22       |
+|                                                                       | mode on            | 82.41 | 19.84      | 17.69        | 23.45        | 21.14       |
 
-{% comment %} E36 {% endcomment %}
+{% comment %} E36; last two rows E38 {% endcomment %}
 
 "Mode off" is the same recipe with `true_on_policy=False` and batch invariance off on both sides. The actor keeps the FlashAttention-3 kernel, so the control differs from the mode in the alignment work only, not in the attention kernel.
 
@@ -211,16 +213,16 @@ So where does the time go? **Into generation, and only there.** The rollout is 1
 
 And the trainer? I expected it to pay for running the experts twice. It did not show up: both the old log-prob pass and the actor update were a little faster with the mode on in every pair. I have not profiled why.
 
-What does that add up to for a whole step?
+What does that add up to for a whole step? It depends on how much of the step is generation.
 
-- **Rollout-heavy steps** (every response forced to 1,024 tokens): 16% longer with LoRA, 20% longer with full-parameter training.
+- **Rollout-heavy steps** (every response forced to 1,024 tokens): 16% longer with LoRA, 20% longer with full-parameter training and frozen experts, and 5% longer with trainable experts under the recipe's memory layout. That layout offloads parameters and optimizer state to the CPU between phases, so the three trainer-side phases take 62 to 68 s of a roughly 80 s step and the same extra generation time weighs less.
 - **With `bypass_mode`** (LoRA): 11% longer instead of 16%. Once the two sides are bitwise equal, recomputing the old log-probs on the trainer returns the numbers the sampler already reported, so the pass can be skipped. That saves 1.1 to 1.6 s per step here.
 - **Short responses, LoRA**: the step is 1.4 s _shorter_ with the mode on. Is bitwise equality somehow faster? No. I timed the weight sync piece by piece, and the whole gap is in one place: merging the adapters into the base weights takes 2.6 s per sync with the mode off and 0.4 s with it on.{% comment %} E37 {% endcomment %} The mode merges whole tensors in bf16 on the GPU, while the default export follows PEFT's merge on each rank's shards. The receiving side takes the same time either way. So the saving belongs to that merge path, not to on-policy training, and it also sits inside the LoRA figure above: with weight sync left out of both arms, the rollout-heavy LoRA step is 35% longer rather than 16%.
 - **Short responses, full-parameter**: there is no merge to save on, and the step is 1.4 s longer with the mode on, 11.93 s against 10.53 s.{% comment %} E37, measured with the sync timers in place {% endcomment %}
 
 One measurement trap is worth passing on. The trainer checks for finished rollouts every 2 s by default, so the generation time it reports is rounded up to a multiple of 2 s. My first set of runs said 2.03 s against 4.03 s for the short workload, which could have meant almost any real difference. The numbers above were measured with a 0.05 s poll, and all but one arm came out 0.6 to 1.6 s shorter per step than under the default.{% comment %} E35, E36 {% endcomment %}
 
-Two older measurements cover what the table does not, both taken with the 2 s poll and short responses, one run each. With the experts trainable and the recipe's memory layout at TP=2, a step took 56.29 s with the mode off and 55.61 s with it on, and single steps ranged from 54.0 to 57.4 s. With a TP=1 rollout, LoRA took 12.89 s both ways, and full-parameter training with frozen experts took 10.70 s off against 14.48 s on.{% comment %} E33; E32 C {% endcomment %}
+Two older measurements cover what the table does not, both taken with the 2 s poll and short responses, one run each. With the experts trainable and the recipe's memory layout at TP=2, a short-response step took 56.29 s with the mode off and 55.61 s with it on, and single steps ranged from 54.0 to 57.4 s. With a TP=1 rollout, LoRA took 12.89 s both ways, and full-parameter training with frozen experts took 10.70 s off against 14.48 s on.{% comment %} E33; E32 C {% endcomment %}
 
 ## Keeping it at zero
 
