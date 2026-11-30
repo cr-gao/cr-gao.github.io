@@ -10,21 +10,19 @@ toc:
 ---
 
 {% comment %}
-PREVIEW. Title is a placeholder. The Cost section and the cost line of the TL;DR wait for the rollout-heavy
-and bypass_mode runs. Figures 1-3 are not drawn yet.
+PREVIEW. Title is a placeholder.
+The figures are inline SVGs in _includes/zero_diff/, generated from the run metrics of E36.
 Liquid comments like "E12" name the entry of the experiment log (0diff_verl_omni_pr_log.md in the verl-omni
 checkout) a number comes from; "RFC" is verl-omni issue 637. They are not rendered.
 Sentences about what I expected or felt are placeholders for the author to make true.
 {% endcomment %}
-
-_Preview draft: the step-time numbers in the Cost section are being rerun and the figures are not in yet._
 
 > **TL;DR**
 >
 > - **The problem.** On the 48-layer Qwen3-Omni thinker, with the same weights, the same tokens and already the same attention kernel on both sides, the trainer and the sampler disagreed on the log-prob of 2345–2902 response tokens per step, by up to 0.79 nats.
 > - **The result.** With `true_on_policy=true` the count is 0: raw log-probs compared element by element, no tolerance, at every step, after real optimizer updates and weight syncs.
 > - **The coverage.** Full-parameter and LoRA training, rollout tensor parallelism 1, 2 and 4.
-> - **The cost.** Step-time numbers are being rerun on a heavier workload; what is measured so far is in [Cost](#cost).
+> - **The cost.** On a rollout-heavy step with a TP=2 rollout, 16% more wall-clock with LoRA and 20% with full-parameter training. Generation is 1.8 to 2.0 times slower; the trainer side is not slower. Details and caveats in [Cost](#cost).
 
 Load the same weights into a trainer and a sampler. Feed both the same tokens. Ask each one for the log-probability of the next token. Do you get the same number?
 
@@ -71,7 +69,10 @@ There was a second, less obvious problem. Is the trainer even consistent with it
 
 The designs I had read pick one engine as the reference: the inference kernels define every value, and the trainer wraps them. I ended up somewhere else. **Each difference is fixed on the side that owns it, and the Transformers layers keep their own `forward`.**
 
-{% comment %} Figure 1: two columns (actor, rollout), one row per piece, an arrow showing which side moved. {% endcomment %}
+<figure class="zd-fig">
+{% include zero_diff/ownership.svg %}
+<figcaption>Figure 1. Which side changes for each piece. An arrow points from the side that changed to the side it follows.</figcaption>
+</figure>
 
 The trainer moves toward the sampler where the sampler runs a kernel that cannot reasonably change:
 
@@ -157,7 +158,12 @@ One hardware condition is worth knowing. Above two ranks the GPUs have to be ful
 
 ## Results
 
-{% comment %} Figure 2: mismatched tokens per step, mode on vs off, one panel per configuration. {% endcomment %}
+<figure class="zd-fig">
+{% include zero_diff/mismatch.svg %}
+<figcaption>Figure 2. Response tokens whose log-prob differs between rollout and actor, per training step, with a TP=2 rollout. Mode off keeps the FlashAttention-3 kernel on the actor and switches everything else off.</figcaption>
+</figure>
+
+{% comment %} Figure 2: E36 {% endcomment %}
 
 Every row is the 48-layer thinker (31.72B parameters, 28.99B of them in the experts) on H20 GPUs, with CUDA graphs on the rollout.
 
@@ -177,23 +183,43 @@ TP=4 was measured on a single 4×H20 machine with every pair of GPUs connected b
 
 ## Cost
 
-{% comment %} Figure 3: stacked bars per configuration, off vs on (vs on + bypass_mode): gen / old_log_prob / update_actor / update_weights. {% endcomment %}
+What does a training step cost with the mode on? I only report whole-step time here, with the workload next to every number, because a rollout benchmark on its own says little about a training run.
 
-What does a training step cost with the mode on? I only report whole-step time here, with the workload next to every number, because a rollout benchmark on its own says little about a training run. Measured so far, at about 3300 response tokens per step and one run per arm:
+<figure class="zd-fig">
+{% include zero_diff/step_time.svg %}
+<figcaption>Figure 3. Whole-step time by phase. 48-layer thinker, TP=2 rollout on two H20 GPUs, 16 prompts × 2 samples per step, one run per arm.</figcaption>
+</figure>
 
-| Training                                                | Rollout TP | Step, mode off | Step, mode on |
-| ------------------------------------------------------- | ---------- | -------------- | ------------- |
-| full-parameter, experts trainable, recipe memory layout | 2          | 56.29 s        | 55.61 s       |
-| LoRA                                                    | 1          | 12.89 s        | 12.89 s       |
-| LoRA                                                    | 2          | 12.23 s        | 11.73 s       |
-| full-parameter, experts frozen                          | 1          | 10.70 s        | 14.48 s       |
-| full-parameter, experts frozen                          | 2          | 11.03 s        | 12.32 s       |
+The same numbers as a table, in seconds. "Natural length" is about 3,300 response tokens per step; "1,024 tokens" forces every response to the length limit, 32,768 response tokens per step.
 
-{% comment %} E33; E32 C {% endcomment %}
+| Workload                                     | Arm                | Step  | Generation | Old log-prob | Actor update | Weight sync |
+| -------------------------------------------- | ------------------ | ----- | ---------- | ------------ | ------------ | ----------- |
+| LoRA, natural length                         | mode off           | 12.57 | 1.81       | 1.36         | 2.70         | 6.40        |
+|                                              | mode on            | 11.20 | 3.32       | 1.24         | 2.37         | 3.96        |
+|                                              | on + `bypass_mode` | 10.06 | 3.50       | 0.05         | 2.42         | 3.80        |
+| LoRA, 1,024 tokens                           | mode off           | 29.37 | 10.99      | 2.52         | 8.56         | 7.02        |
+|                                              | mode on            | 34.18 | 21.41      | 1.84         | 6.62         | 4.03        |
+|                                              | on + `bypass_mode` | 32.54 | 21.59      | 0.05         | 6.73         | 3.89        |
+| Full-parameter, experts frozen, 1,024 tokens | mode off           | 28.32 | 11.10      | 2.54         | 9.62         | 4.78        |
+|                                              | mode on            | 34.05 | 20.82      | 1.80         | 7.53         | 3.62        |
 
-In the first row the steps range from 54.0 to 57.4 s, so the difference is inside the noise. Where the mode does cost time, all of it is in generation. With LoRA that is offset by a shorter weight sync, 2.2 to 2.5 s less with the mode on.
+{% comment %} E36 {% endcomment %}
 
-These steps are light on generation, so they flatter the mode. Matched runs on a rollout-heavy workload, with every response forced to 1024 tokens, are running now, together with `bypass_mode`, which skips the old log-prob recompute once the two sides are bitwise equal. This section will be rewritten around them.
+"Mode off" is the same recipe with `true_on_policy=False` and batch invariance off on both sides. The actor keeps the FlashAttention-3 kernel, so the control differs from the mode in the alignment work only, not in the attention kernel.
+
+So where does the time go? **Into generation, and only there.** The rollout is 1.8 to 2.0 times slower with the mode on. A standalone rollout benchmark at TP=2 puts most of that on vLLM's batch-invariant mode rather than on the Hugging Face-order operators: 3243 tokens/s by default, 1749 with batch invariance alone, 1497 with both.{% comment %} E32 C {% endcomment %}
+
+And the trainer? I expected it to pay for running the experts twice. It did not show up: both the old log-prob pass and the actor update were a little faster with the mode on in every pair. I have not profiled why.
+
+What does that add up to for a whole step?
+
+- **Rollout-heavy steps** (every response forced to 1,024 tokens): 16% longer with LoRA, 20% longer with full-parameter training.
+- **With `bypass_mode`** (LoRA): 11% longer instead of 16%. Once the two sides are bitwise equal, recomputing the old log-probs on the trainer returns the numbers the sampler already reported, so the pass can be skipped. That saves 1.1 to 1.6 s per step here.
+- **Short responses**: the step is 1.4 s _shorter_ with the mode on. I would not read that as a speed-up. The control spends 2.4 s more in weight sync, where with LoRA the two modes export the weights through different merge paths, and I have not looked into how much each path costs. Leaving weight sync out of both arms, the step is 17% longer with the mode on, and 29% to 35% longer on the rollout-heavy workloads.
+
+One measurement trap is worth passing on. The trainer checks for finished rollouts every 2 s by default, so the generation time it reports is rounded up to a multiple of 2 s. My first set of runs said 2.03 s against 4.03 s for the short workload, which could have meant almost any real difference. The numbers above were measured with a 0.05 s poll, and all but one arm came out 0.6 to 1.6 s shorter per step than under the default.{% comment %} E35, E36 {% endcomment %}
+
+Two older measurements cover what the table does not, both taken with the 2 s poll and short responses, one run each. With the experts trainable and the recipe's memory layout at TP=2, a step took 56.29 s with the mode off and 55.61 s with it on, and single steps ranged from 54.0 to 57.4 s. With a TP=1 rollout, LoRA took 12.89 s both ways, and full-parameter training with frozen experts took 10.70 s off against 14.48 s on.{% comment %} E33; E32 C {% endcomment %}
 
 ## Keeping it at zero
 
@@ -211,6 +237,7 @@ The equal GEMMs deserve the same caution. They came out bitwise equal in every r
 - Multimodal inputs. The mode covers text-only prompts, and the actor raises on a batch with image, video or audio features.
 - GPUs other than Hopper.
 - Repeated runs. Most arms ran once.
+- Where two timing differences come from: the mode-off control spends longer in weight sync, and the trainer-side passes are slightly faster with the mode on. Both are measured in [Cost](#cost) and neither is explained.
 - TP values other than 1, 2 and 4.
 
 ## Status and thanks
