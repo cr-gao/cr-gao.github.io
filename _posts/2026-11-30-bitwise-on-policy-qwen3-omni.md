@@ -5,6 +5,7 @@ description: How the trainer and the sampler were made to compute the same log-p
 date: 2026-11-30
 categories: deep-dive
 tags: rl-post-training verl vllm numerics
+og_image: /assets/img/zero_diff/og.png
 toc:
   sidebar: left
 ---
@@ -167,15 +168,16 @@ One hardware condition is worth knowing. Above two ranks the GPUs have to be ful
 
 Every row is the 48-layer thinker (31.72B parameters, 28.99B of them in the experts) on H20 GPUs, with CUDA graphs on the rollout.
 
-| Training                                                | Rollout TP | Steps            | Mismatched tokens, mode on | Mode off           |
-| ------------------------------------------------------- | ---------- | ---------------- | -------------------------- | ------------------ |
-| full-parameter, experts frozen                          | 1          | 5 × 32768 tokens | 0                          | 2345–2902 per step |
-| full-parameter, experts trainable                       | 1 and 2    | 9                | 0                          |                    |
-| full-parameter, experts trainable, recipe memory layout | 2          | 5                | 0                          | 2070–2655 per step |
-| LoRA                                                    | 1 and 2    | 3–4 per run      | 0                          | 2259–2724 per step |
-| LoRA, full-parameter frozen and trainable               | 4          | 10               | 0                          |                    |
+| Training                                                               | Rollout TP | Steps            | Mismatched tokens, mode on | Mode off             |
+| ---------------------------------------------------------------------- | ---------- | ---------------- | -------------------------- | -------------------- |
+| full-parameter, experts frozen                                         | 1          | 5 × 32768 tokens | 0                          | 2345–2902 per step   |
+| full-parameter, experts trainable                                      | 1 and 2    | 9                | 0                          |                      |
+| full-parameter, experts trainable, recipe memory layout                | 2          | 5                | 0                          | 2070–2655 per step   |
+| LoRA                                                                   | 1 and 2    | 3–4 per run      | 0                          | 2259–2724 per step   |
+| LoRA, full-parameter frozen and trainable                              | 4          | 10               | 0                          |                      |
+| LoRA, full-parameter frozen and trainable, every response 1,024 tokens | 2          | 7 per run        | 0                          | 29259–30438 per step |
 
-{% comment %} rows: E12; E32 A; E33; E24/E31 with the mode-off LoRA arms of E32 C; E32 B. {% endcomment %}
+{% comment %} rows: E12; E32 A; E33; E24/E31 with the mode-off LoRA arms of E32 C; E32 B; E36 and E38. {% endcomment %}
 
 Is a run at a small learning rate a trivial test, though? It is a fair worry. At the recipe's learning rate of 3e-6 with bf16 weights, only 1.38% to 3.92% of the expert elements change at each sync, each by one bf16 step.{% comment %} E32 {% endcomment %} So I also ran at 1e-4, where 38.8% to 79.0% change, and the count stayed at zero.
 
@@ -245,7 +247,7 @@ The equal GEMMs deserve the same caution. They came out bitwise equal in every r
 
 ## Status and thanks
 
-The full-parameter mode is merged in verl-omni ([#898](https://github.com/verl-project/verl-omni/pull/898)); the usage is in the [docs](https://github.com/verl-project/verl-omni/blob/main/docs/algo/true_on_policy.md). LoRA and tensor parallelism are in review ([verl-omni #952](https://github.com/verl-project/verl-omni/pull/952), [vllm-omni #11051](https://github.com/vllm-project/vllm-omni/pull/11051)), and TP above 1 needs that vLLM-Omni change.
+The full-parameter mode is merged in verl-omni ([#898](https://github.com/verl-project/verl-omni/pull/898)); the usage is in the [docs](https://github.com/verl-project/verl-omni/blob/main/docs/algo/true_on_policy.md). LoRA and tensor parallelism are in open pull requests, [verl-omni #952](https://github.com/verl-project/verl-omni/pull/952) (still a draft) and [vllm-omni #11051](https://github.com/vllm-project/vllm-omni/pull/11051), and TP above 1 needs that vLLM-Omni change.
 
 This builds directly on other people's work: the DeepSeek-V4 true on-policy recipe in verl ([#7688](https://github.com/verl-project/verl/pull/7688)), vLLM's [batch invariance](https://docs.vllm.ai/en/stable/features/batch_invariance/), and Thinking Machines' [post on batch-invariant kernels](https://thinkingmachines.ai/blog/defeating-nondeterminism-in-llm-inference/). The pieces of this work outside verl-omni are [verl #8025](https://github.com/verl-project/verl/pull/8025), [verl #8026](https://github.com/verl-project/verl/pull/8026) and [vllm-omni #8186](https://github.com/vllm-project/vllm-omni/pull/8186).
 

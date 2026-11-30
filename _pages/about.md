@@ -38,7 +38,7 @@ I work on **LLM and diffusion systems**: RL post-training frameworks and inferen
 - **Async trainer throughput** · verl-omni<br>
   [Async teacher scheduling](https://github.com/verl-project/verl-omni/pull/495) cut the teacher wait from 3.6 s to 0.02 s, and [hybrid rollout switching](https://github.com/verl-project/verl-omni/pull/575) raised Wan2.2 video throughput by **22%** on the same GPUs.
 - **Training–sampling mismatch** · verl, verl-omni<br>
-  [Score centering](https://github.com/verl-project/verl/pull/8010) kept training stable with an fp8 sampler where plain policy gradient collapsed, and a [mapping fix](https://github.com/verl-project/verl-omni/pull/279) cut BAGEL's log-prob drift **157×**. _In progress:_ [bitwise on-policy RL](https://github.com/verl-project/verl-omni/issues/637) for Qwen3-Omni, at zero mismatched tokens on the full model in a two-step closed-loop run.
+  [Score centering](https://github.com/verl-project/verl/pull/8010) kept training stable with an fp8 sampler where plain policy gradient collapsed, and a [mapping fix](https://github.com/verl-project/verl-omni/pull/279) cut BAGEL's log-prob drift **157×**. [Bitwise on-policy RL](https://github.com/verl-project/verl-omni/pull/898) for Qwen3-Omni: **zero** mismatched log-probs between the trainer and the sampler on the full model ([write-up]({{ "/blog/2026/bitwise-on-policy-qwen3-omni/" | relative_url }})).
 
 ## Inference engines
 
