@@ -17,6 +17,11 @@ Reward differences tell us how responses are weighted in the update. They do not
 
 One contribution comes from reward differences between responses with and without the trait. The other comes from reward differences within each class. Both move the same model. Both can change how often the trait appears.
 
+<figure class="zd-fig">
+{% include tsd/projection.svg %}
+<figcaption>Figure 1. A schematic with made-up vectors. The policy gradient is the sum of a between-class update v<sub>S</sub> and a within-class update v<sub>W</sub>. Each changes the trait's probability on a set of prompts by its projection onto the gradient of that probability. Left: on the training prompts, direct selection lies along the gradient and points against the trait, and the within-class update outweighs it. Right: on another readout, whose gradient is at a right angle to the training one, direct selection contributes nothing and the same within-class update still raises the trait.</figcaption>
+</figure>
+
 ## Start with the moving parameters
 
 Fix a training prompt and a binary trait, such as discussing the grader in a response. Let $$\pi_\theta(y)$$ be the probability of a complete response $$y$$ under parameters $$\theta$$. Write $$z(y)=1$$ when the response has the trait and $$z(y)=0$$ otherwise. The prompt is omitted from the notation.
@@ -61,7 +66,22 @@ This is the part I initially found confusing. If we only compare responses withi
 
 Because the comparison defines the weights on the gradients. It does not constrain where the gradients can move the model.
 
-Let $$s(y)=\nabla_\theta\log\pi_\theta(y)$$ be the score of a response, so that $$\nabla_\theta\pi_\theta(y)=\pi_\theta(y)\,s(y)$$. The class probability is a sum over responses, $$p=\sum_y z(y)\,\pi_\theta(y)$$, and its gradient is
+Let $$s(y)=\nabla_\theta\log\pi_\theta(y)$$ be the score of a response. Both gradients in the split are averages of scores:
+
+$$
+\nabla_\theta p
+=
+\mathbb E\left[(z(y)-p)\,s(y)\right],
+\qquad
+\nabla_\theta\mu_1
+=
+\mathbb E\left[(R(y)-\mu_1)s(y)\mid z=1\right],
+$$
+
+and likewise for class zero.
+
+{% details Derivation %}
+Since $$\nabla_\theta\pi_\theta(y)=\pi_\theta(y)\,s(y)$$ and the class probability is a sum over responses, $$p=\sum_y z(y)\,\pi_\theta(y)$$,
 
 $$
 \nabla_\theta p
@@ -84,10 +104,11 @@ $$
 =
 \frac{\mathbb E[z\,(R-\mu_1)\,s]}{p}
 =
-\mathbb E\left[(R(y)-\mu_1)s(y)\mid z=1\right],
+\mathbb E\left[(R(y)-\mu_1)s(y)\mid z=1\right].
 $$
+{% enddetails %}
 
-and likewise for class zero. Each response is compared with its own class's mean reward. A response above that mean is reinforced; one below it is suppressed.
+Each response is compared with its own class's mean reward. A response above that mean is reinforced; one below it is suppressed.
 
 Those updates pass through shared parameters. A parameter that helps the model choose better responses within a class may also make that class more likely overall. Nothing in class-wise centering forces the resulting update to be perpendicular to $$\nabla_\theta p$$.
 
@@ -133,7 +154,7 @@ $$
 =g\cdot v_S+g\cdot v_W.
 $$
 
-The dot products measure how much each parameter velocity points along the direction that increases the readout probability. In terms of the pushes above, $$g\cdot v_W$$ adds up the pushes on the readout responses, counted positively for those with the trait and negatively for those without.
+The dot products measure how much each parameter velocity points along the direction that increases the readout probability, as in Figure 1. In terms of the pushes above, $$g\cdot v_W$$ adds up the pushes on the readout responses, counted positively for those with the trait and negatively for those without.
 
 For a small SGD step with learning rate $$\eta$$, TSD's contributions are
 
@@ -187,6 +208,13 @@ $$
 The decomposition tells us how. The parameter velocity $$1.05$$ splits into $$v_S=\delta\,\partial p/\partial\theta=-0.05$$ and $$v_W=1.10$$. Projecting each onto $$\partial p/\partial\theta=0.5$$, direct selection contributes $$-0.025$$ to $$\dot p$$ and the within-class update contributes $$0.55$$, more than offsetting it. Class-level reward statistics favor responses without the trait, while learning which responses are better within the classes pushes the shared parameter strongly enough in the other direction.
 
 With a single parameter there is only one direction to move in, so every update changes the trait's probability, whichever comparison produced it. That is parameter sharing in its most extreme form.
+
+Figure 2 shows the same step response by response. Inside each class the reward advantages cancel: +0.4 and −0.4, +0.5 and −0.5. The pushes they produce do not. In the class with the trait, A gains more than B loses.
+
+<figure class="zd-fig">
+{% include tsd/pushes.svg %}
+<figcaption>Figure 2. One step of the four-response example. Each bar is the rate of change of one response's log-probability from one of the two updates. Every response has probability 1/4, so the change of a class probability is the sum of its bars divided by four.</figcaption>
+</figure>
 
 ## The forces change as the model learns
 

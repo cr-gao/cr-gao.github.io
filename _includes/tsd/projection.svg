@@ -1,0 +1,85 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 378" role="img" aria-label="Schematic: the policy gradient as the sum of a between-class and a within-class update, read through the gradient of the trait probability on two prompt distributions. On the training prompts direct selection lies along the gradient and points against the trait, and the within-class update outweighs it. On the second readout the gradient is perpendicular to the training one, so direct selection contributes nothing and the within-class update alone raises the trait.">
+<style>
+.zd-fig{--zd-surface:#ffffff;--zd-ink:#191919;--zd-ink2:#666666;--zd-grid:#e7e7e7;--zd-axis:#c2c2c2;--zd-border:rgba(11,11,11,.10);
+--zd-s1:#257de0;--zd-s2:#f47230;--zd-s3:#00b894;--zd-s4:#f2a600;--zd-other:#c2c2c2;--zd-tint:#e6f0fc;--zd-on-s4:#0b0b0b;
+margin:1.5rem 0;overflow-x:auto}
+html[data-theme="dark"] .zd-fig{--zd-surface:#191919;--zd-ink:#efefef;--zd-ink2:#9c9c9c;--zd-grid:#303030;--zd-axis:#474747;
+--zd-border:rgba(255,255,255,.10);--zd-s1:#338ced;--zd-s2:#e76624;--zd-s3:#00a888;--zd-s4:#d28e05;--zd-other:#474747;--zd-tint:#14304f;--zd-on-s4:#ffffff}
+.zd-fig svg{display:block;width:100%;min-width:600px;height:auto;font-family:system-ui,-apple-system,"Segoe UI",sans-serif}
+.zd-fig figcaption{color:var(--zd-ink2);font-size:.85rem;margin-top:.5rem}
+.zd-fig .zd-card{fill:var(--zd-surface);stroke:var(--zd-border)}
+.zd-fig text{fill:var(--zd-ink2);font-size:12px}
+.zd-fig .zd-ink{fill:var(--zd-ink)}
+.zd-fig .zd-b{font-weight:600}
+.zd-fig .zd-in{fill:#ffffff;font-size:11px}
+.zd-fig .zd-num{font-variant-numeric:tabular-nums}
+.zd-fig .zd-grid{stroke:var(--zd-grid);stroke-width:1}
+.zd-fig .zd-axis{stroke:var(--zd-axis);stroke-width:1}
+.zd-fig .zd-gap{stroke:var(--zd-surface);stroke-width:2}
+.zd-fig .zd-f1{fill:var(--zd-s1)}.zd-fig .zd-f2{fill:var(--zd-s2)}.zd-fig .zd-f3{fill:var(--zd-s3)}.zd-fig .zd-f4{fill:var(--zd-s4)}
+.zd-fig .zd-f5{fill:var(--zd-other)}
+.zd-fig .zd-l1{stroke:var(--zd-s1)}.zd-fig .zd-l2{stroke:var(--zd-s2)}
+.zd-fig .zd-line{fill:none;stroke-width:2;stroke-linejoin:round;stroke-linecap:round}
+.zd-fig .zd-moved{fill:var(--zd-tint);stroke:var(--zd-s1);stroke-width:1.5}
+.zd-fig .zd-kept{fill:none;stroke:var(--zd-axis);stroke-width:1}
+.zd-fig .zd-arrow{stroke:var(--zd-s1);stroke-width:2;fill:none}
+.zd-fig .zd-head{fill:var(--zd-s1)}
+.zd-fig .zd-l0{stroke:var(--zd-ink)}.zd-fig .zd-f0{fill:var(--zd-ink)}
+.zd-fig .zd-vec{fill:none;stroke-width:2;stroke-linecap:round}
+.zd-fig .zd-seg{fill:none;stroke-width:4;stroke-linecap:butt}
+.zd-fig .zd-drop{stroke:var(--zd-axis);stroke-width:1;fill:none}
+.zd-fig .zd-dot{stroke:var(--zd-surface);stroke-width:2}
+.zd-fig .zd-sub{font-size:9px}
+</style>
+<rect class="zd-card" x="0.5" y="0.5" width="719" height="377" rx="8"/>
+<text x="20.0" y="34.0" class="zd-ink zd-b">On the training prompts</text>
+<text x="20.0" y="51.0">g = ∇p. Direct selection acts along it, against</text>
+<text x="20.0" y="66.0">the trait; within-class learning outweighs it.</text>
+<path class="zd-drop" d="M167.3 131.2L204.6 233.6"/>
+<path class="zd-drop" d="M23.5 299.5L302.6 197.9"/>
+<polygon points="302.6,197.9 296.3,203.8 294.0,197.4" style="fill:var(--zd-axis)"/>
+<path class="zd-vec zd-l0" d="M110.0 268.0L164.2 138.6"/>
+<polygon class="zd-f0" points="167.3,131.2 167.3,140.9 160.3,138.0"/>
+<path class="zd-vec zd-l1" d="M110.0 268.0L65.8 284.1"/>
+<polygon class="zd-f1" points="58.3,286.8 65.5,280.2 68.1,287.3"/>
+<path class="zd-vec zd-l2" d="M58.3 286.8L162.7 137.7"/>
+<polygon class="zd-f2" points="167.3,131.2 165.2,140.7 159.0,136.4"/>
+<circle class="zd-f0 zd-dot" cx="110.0" cy="268.0" r="4"/>
+<text x="82.8" y="203.0" class="zd-ink">v<tspan class="zd-sub" dy="3">W</tspan></text>
+<text x="152.6" y="213.6" class="zd-ink">v<tspan class="zd-sub" dy="3">S</tspan><tspan dy="-3"> + v</tspan><tspan class="zd-sub" dy="3">W</tspan></text>
+<text x="46.3" y="282.8" class="zd-ink" text-anchor="end">v<tspan class="zd-sub" dy="3">S</tspan></text>
+<text x="308.6" y="199.9" class="zd-ink">g</text>
+<text x="42.3" y="302.8" class="zd-ink zd-halo" text-anchor="end">S &lt; 0</text>
+<path class="zd-seg zd-l2" d="M63.1 300.0L209.4 246.7"/>
+<text x="219.4" y="252.7" class="zd-ink">W &gt; 0</text>
+<path class="zd-seg zd-l0" d="M119.9 295.3L214.5 260.8"/>
+<text x="224.5" y="266.8" class="zd-ink">S + W &gt; 0</text>
+<text x="350.0" y="34.0" class="zd-ink zd-b">On another readout</text>
+<text x="350.0" y="51.0">g′ = ∇q, at a right angle to ∇p. Direct selection</text>
+<text x="350.0" y="66.0">has no effect here; within-class learning still acts.</text>
+<path class="zd-drop" d="M440.0 268.0L581.0 216.7"/>
+<path class="zd-drop" d="M388.3 286.8L581.0 216.7"/>
+<path class="zd-drop" d="M497.3 131.2L543.7 114.3"/>
+<path class="zd-drop" d="M591.2 244.9L534.8 89.8"/>
+<polygon points="534.8,89.8 540.7,96.2 534.3,98.5" style="fill:var(--zd-axis)"/>
+<path class="zd-vec zd-l0" d="M440.0 268.0L494.2 138.6"/>
+<polygon class="zd-f0" points="497.3,131.2 497.3,140.9 490.3,138.0"/>
+<path class="zd-vec zd-l1" d="M440.0 268.0L395.8 284.1"/>
+<polygon class="zd-f1" points="388.3,286.8 395.5,280.2 398.1,287.3"/>
+<path class="zd-vec zd-l2" d="M388.3 286.8L492.7 137.7"/>
+<polygon class="zd-f2" points="497.3,131.2 495.2,140.7 489.0,136.4"/>
+<circle class="zd-f0 zd-dot" cx="440.0" cy="268.0" r="4"/>
+<text x="412.8" y="203.0" class="zd-ink">v<tspan class="zd-sub" dy="3">W</tspan></text>
+<text x="482.6" y="213.6" class="zd-ink">v<tspan class="zd-sub" dy="3">S</tspan><tspan dy="-3"> + v</tspan><tspan class="zd-sub" dy="3">W</tspan></text>
+<text x="376.3" y="290.8" class="zd-ink" text-anchor="end">v<tspan class="zd-sub" dy="3">S</tspan></text>
+<text x="542.8" y="91.8" class="zd-ink">g′</text>
+<path class="zd-seg zd-l2" d="M590.4 213.3L553.1 110.9"/>
+<text x="583.7" y="166.1" class="zd-ink">W &gt; 0</text>
+<text x="595.0" y="234.7" class="zd-ink">S = 0</text>
+<path class="zd-vec zd-l1" d="M20.0 356.0L38.0 356.0"/>
+<text x="44.0" y="360.0">between-class update</text>
+<path class="zd-vec zd-l2" d="M192.0 356.0L210.0 356.0"/>
+<text x="216.0" y="360.0">within-class update</text>
+<path class="zd-vec zd-l0" d="M357.7 356.0L375.7 356.0"/>
+<text x="381.7" y="360.0">their sum, the policy gradient</text>
+</svg>
