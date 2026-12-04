@@ -5,4 +5,4 @@ inline: true
 related_posts: false
 ---
 
-The multi-teacher on-policy distillation line is complete in <a href="https://github.com/verl-project/verl-omni">verl-omni</a>: teacher routing and standalone pools (<a href="https://github.com/verl-project/verl-omni/pull/427">#427</a>), the v1 trainer port (<a href="https://github.com/verl-project/verl-omni/pull/493">#493</a>), and async teacher scheduling (<a href="https://github.com/verl-project/verl-omni/pull/495">#495</a>).
+On-policy distillation for diffusion RL is complete in <a href="https://github.com/verl-project/verl-omni">verl-omni</a>: distillation losses and a frozen-teacher runtime (<a href="https://github.com/verl-project/verl-omni/pull/300">#300</a>, <a href="https://github.com/verl-project/verl-omni/pull/325">#325</a>), multi-teacher routing (<a href="https://github.com/verl-project/verl-omni/pull/427">#427</a>), and async teacher scheduling (<a href="https://github.com/verl-project/verl-omni/pull/495">#495</a>).
