@@ -31,21 +31,26 @@ I'm Chenrui, an M.S. student in Computer Science at [UT Austin](https://www.cs.u
 
 I work on **RL post-training and inference systems** for LLMs and diffusion models. Most of my recent work sits at the boundary between the engine that samples and the engine that trains: making the two agree, correcting the update when they don't, and keeping the loop fast. Almost all of it is upstream. I am a committer of [verl-omni](https://github.com/verl-project/verl-omni) and contribute to [verl](https://github.com/verl-project/verl), [vllm-omni](https://github.com/vllm-project/vllm-omni) and [sglang-omni](https://github.com/sgl-project/sglang-omni).
 
-## Current focus: when the sampler and the trainer disagree
+## Trainer–sampler consistency
 
-In RL post-training the tokens come from an inference engine and the gradient from a training framework. With the same weights, the two still assign different probabilities to the same token, and a policy-gradient update assumes they don't.
+With the same weights, an inference engine and a training framework still assign different probabilities to the same token, and a policy-gradient update assumes they don't.
 
-- **Removing the difference** · verl-omni, vllm-omni<br>
-  [Bitwise on-policy RL](https://github.com/verl-project/verl-omni/pull/898) for Qwen3-Omni: the trainer and the sampler compute the same log-probs bit for bit, **zero** mismatched tokens where the default setup has thousands per step. Full-parameter training is merged; LoRA and tensor-parallel rollouts are in open PRs. Earlier, a [mapping fix](https://github.com/verl-project/verl-omni/pull/279) cut BAGEL's log-prob drift **157×**. Write-up: [how it works and what it costs]({{ "/blog/2026/bitwise-on-policy-qwen3-omni/" | relative_url }}).
-- **Training through the difference** · verl<br>
-  [Score centering](https://github.com/verl-project/verl/pull/8010), an additive correction for the mismatch, kept training stable with an fp8 sampler where plain policy gradient collapsed.
+- **Bitwise on-policy RL for Qwen3-Omni** · verl-omni, vllm-omni<br>
+  The trainer and the sampler compute the same log-probs bit for bit: **zero** mismatched tokens where the default setup has thousands per step. Full-parameter training is [merged](https://github.com/verl-project/verl-omni/pull/898); LoRA and tensor-parallel rollouts are in open PRs. Write-up: [how it works and what it costs]({{ "/blog/2026/bitwise-on-policy-qwen3-omni/" | relative_url }}).
+- **Score centering** · verl<br>
+  An [additive correction](https://github.com/verl-project/verl/pull/8010) for the mismatch that kept training stable with an fp8 sampler where plain policy gradient collapsed.
+- **Log-prob drift in BAGEL** · verl-omni<br>
+  A [mapping fix](https://github.com/verl-project/verl-omni/pull/279) cut the drift between training and sampling **157×**.
 
-## Selected upstream work
+## RL post-training
 
 - **On-policy distillation for diffusion RL** · verl-omni<br>
   Built end to end: [distillation losses](https://github.com/verl-project/verl-omni/pull/300), a [frozen-teacher runtime](https://github.com/verl-project/verl-omni/pull/325) and [multi-teacher routing](https://github.com/verl-project/verl-omni/pull/427). The student matches its RL teacher about **5×** faster than training with GRPO.
 - **Trainer throughput** · verl-omni<br>
   [Hybrid rollout switching](https://github.com/verl-project/verl-omni/pull/575) raised Wan2.2 video throughput by **22%** on the same GPUs, and [async teacher scheduling](https://github.com/verl-project/verl-omni/pull/495) cut the teacher wait from 3.6 s to 0.02 s.
+
+## Inference engines
+
 - **Video diffusion acceleration** · vllm-omni<br>
   [Sequence parallelism for linear attention](https://github.com/vllm-project/vllm-omni/pull/5940) in SANA-Video: **1.80×** on two GPUs and **3.57×** with [CFG parallelism](https://github.com/vllm-project/vllm-omni/pull/5861) on four.
 - **Engine reliability** · vllm-omni<br>

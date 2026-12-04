@@ -61,10 +61,28 @@ This is the part I initially found confusing. If we only compare responses withi
 
 Because the comparison defines the weights on the gradients. It does not constrain where the gradients can move the model.
 
-Let $$s(y)=\nabla_\theta\log\pi_\theta(y)$$ be the score of a response. Differentiating a conditional mean gives
+Let $$s(y)=\nabla_\theta\log\pi_\theta(y)$$ be the score of a response, so that $$\nabla_\theta\pi_\theta(y)=\pi_\theta(y)\,s(y)$$. The class probability is a sum over responses, $$p=\sum_y z(y)\,\pi_\theta(y)$$, and its gradient is
+
+$$
+\nabla_\theta p
+=
+\sum_y z(y)\,\pi_\theta(y)\,s(y)
+=
+\mathbb E\left[z(y)\,s(y)\right]
+=
+\mathbb E\left[(z(y)-p)\,s(y)\right].
+$$
+
+The last step uses $$\mathbb E[s(y)]=\nabla_\theta\sum_y\pi_\theta(y)=0$$: probabilities sum to one, so subtracting a constant from the weights changes nothing.
+
+For the class means, write $$\mu_1=\mathbb E[R\,z]/p$$ and differentiate the quotient:
 
 $$
 \nabla_\theta\mu_1
+=
+\frac{\mathbb E[R\,z\,s]-\mu_1\nabla_\theta p}{p}
+=
+\frac{\mathbb E[z\,(R-\mu_1)\,s]}{p}
 =
 \mathbb E\left[(R(y)-\mu_1)s(y)\mid z=1\right],
 $$
@@ -99,6 +117,14 @@ Each response $$y$$ pushes every other response $$y'$$, by its within-class adva
 
 Now choose where to measure the behavior. Let $$q(\theta)$$ be its probability on a readout distribution, and let $$g=\nabla_\theta q$$. Here $$q$$ is a scalar trait probability, not a second policy. The readout might use the same tasks as training, or ask whether coding updates change behavior on math problems.
 
+The gradient is computed the same way as $$\nabla_\theta p$$, with responses $$y'$$ drawn on the readout prompts:
+
+$$
+g
+=
+\mathbb E_{y'}\left[(z(y')-q)\,s(y')\right].
+$$
+
 By the chain rule,
 
 $$
@@ -107,7 +133,7 @@ $$
 =g\cdot v_S+g\cdot v_W.
 $$
 
-The dot products measure how much each parameter velocity points along the direction that increases the readout probability. In terms of the pushes above, $$g=\mathbb E_{y'}[(z(y')-q)\,s(y')]$$ with $$y'$$ drawn on the readout prompts, so $$g\cdot v_W$$ adds up the pushes on the readout responses, counted positively for those with the trait and negatively for those without.
+The dot products measure how much each parameter velocity points along the direction that increases the readout probability. In terms of the pushes above, $$g\cdot v_W$$ adds up the pushes on the readout responses, counted positively for those with the trait and negatively for those without.
 
 For a small SGD step with learning rate $$\eta$$, TSD's contributions are
 
