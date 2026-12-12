@@ -43,6 +43,13 @@ $$
 
 The prompt distribution drops out of the gradient. We don't need a reward model or any assumption about how the teacher was trained. In a typical inference problem the posterior is expensive to normalize. Here we can already ask the teacher for normalized probabilities. What we want is a student that can generate from a similar distribution on its own.
 
+Figure 1 puts this next to ordinary variational inference, and next to the KL-regularized RL problem that comes up at the end.
+
+<figure class="zd-fig">
+{% include opd/regions.svg %}
+<figcaption>Figure 1. A region stands for where a distribution puts its probability. In variational inference and in KL-regularized RL the posterior lies inside a prior and has to be inferred. In on-policy distillation the posterior is the teacher, which we can evaluate directly. In each case a simpler distribution is fitted to it.</figcaption>
+</figure>
+
 ## Differentiate the distribution over responses
 
 I'll leave the prompt implicit. Take a fixed teacher and a student with the same vocabulary and positive probabilities on the same finite response space. The student samples from the policy we differentiate. I sum through the stop token or a fixed length cap, without dividing by response length. All contributions after termination are zero.
@@ -110,7 +117,7 @@ On an individual rollout the product can be quite large. It cancels when we aver
 
 <figure class="zd-fig">
 {% include opd/matrix.svg %}
-<figcaption>Figure 1. Each cell pairs a token's score with one log ratio in a four-token response. Reading down the third column, for example, the third log ratio weights the first three scores in the sequence gradient. In the local update it weights only the third.</figcaption>
+<figcaption>Figure 2. Each cell pairs a token's score with one log ratio in a four-token response. Reading down the third column, for example, the third log ratio weights the first three scores in the sequence gradient. In the local update it weights only the third.</figcaption>
 </figure>
 
 ## Hold the prefix fixed
@@ -193,7 +200,7 @@ $$
 =\mathbb E\left[\sum_t d_t\sum_{j<t}s_j\right].
 $$
 
-The earlier scores are known given $$h_t$$, so replacing the conditional mean $$K_\theta(h_t)$$ with the sampled $$d_t$$ leaves the expectation unchanged. These are exactly the terms above the diagonal in Figure 1. Collecting them by score gives
+The earlier scores are known given $$h_t$$, so replacing the conditional mean $$K_\theta(h_t)$$ with the sampled $$d_t$$ leaves the expectation unchanged. These are exactly the terms above the diagonal in Figure 2. Collecting them by score gives
 
 $$
 \nabla_\theta\mathcal L_{\mathrm{seq}}-G_{\mathrm{tok}}
@@ -208,7 +215,7 @@ A two-token response is enough to see it. On the first token the student and the
 
 <figure class="zd-fig">
 {% include opd/two_token.svg %}
-<figcaption>Figure 2. A two-token example. Bars are next-token probabilities. The student matches the teacher on the first token and after A, and not after B. The local update has no gradient on the first token. The sequence update moves probability from B to A.</figcaption>
+<figcaption>Figure 3. A two-token example. Bars are next-token probabilities. The student matches the teacher on the first token and after A, and not after B. The local update has no gradient on the first token. The sequence update moves probability from B to A.</figcaption>
 </figure>
 
 The first-token distributions agree, so the local update leaves the first token's logits alone. The sequence loss also contains the KL the student expects to pay on the second token, $$\tfrac12K_\theta(\mathrm A)+\tfrac12K_\theta(\mathrm B)$$, and its derivative with respect to the logit of A is
@@ -224,7 +231,7 @@ For me the distinction is easiest to see by following one disagreement back thro
 
 ## A connection to KL-regularized RL
 
-The joint model at the start works for any teacher. If we also have a reference policy $$\pi_0$$ and a reward $$R$$, we can give the posterior a more specific interpretation. This is the [control as inference](https://arxiv.org/abs/1805.00909) construction.
+The joint model at the start works for any teacher. If we also have a reference policy $$\pi_0$$ and a reward $$R$$, we can give the posterior a more specific interpretation. This is the [control as inference](https://arxiv.org/abs/1805.00909) construction, the right panel of Figure 1.
 
 Keep the prompt fixed. Draw $$y\sim\pi_0$$ and accept it with probability $$p(O=1\mid y)=e^{(R(y)-M)/\beta}$$, where $$\beta>0$$ and $$M$$ bounds the reward from above. We learn that a response was accepted, but we don't see which one. The evidence and posterior are
 
@@ -310,7 +317,7 @@ $$
 
 Scaled by $$\beta$$, the teacher's log ratio to the reference at one token is a soft advantage. This is the sum over continuations from earlier, in RL terms. An RL algorithm has to estimate $$V$$ from sampled returns. A teacher reports the difference at every token of every prefix the student visits.
 
-Minimizing $$K_\theta(h)$$ is then a one-step problem: maximize this advantage at $$h$$ under a KL penalty to the reference. Its solution is the teacher's next-token distribution, so both updates are zero when the student equals the teacher. They differ on the way there, by the upper triangle of Figure 1.
+Minimizing $$K_\theta(h)$$ is then a one-step problem: maximize this advantage at $$h$$ under a KL penalty to the reference. Its solution is the teacher's next-token distribution, so both updates are zero when the student equals the teacher. They differ on the way there, by the upper triangle of Figure 2.
 
 ## References
 

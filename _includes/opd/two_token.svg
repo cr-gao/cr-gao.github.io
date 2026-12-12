@@ -31,6 +31,11 @@ html[data-theme="dark"] .zd-fig{--zd-surface:#191919;--zd-ink:#efefef;--zd-ink2:
 .zd-fig .zd-earlier{fill:none;stroke:var(--zd-axis);stroke-width:1}
 .zd-fig .zd-panel{fill:none;stroke:var(--zd-grid);stroke-width:1}
 .zd-fig .zd-link{fill:none;stroke:var(--zd-axis);stroke-width:1.5}
+.zd-fig .zd-prior{fill:var(--zd-grid);stroke:var(--zd-axis);stroke-width:1}
+.zd-fig .zd-post{stroke:var(--zd-s2);stroke-width:2;stroke-linejoin:round}
+.zd-fig .zd-known{fill:var(--zd-s2);fill-opacity:.22}
+.zd-fig .zd-hidden{fill:none;stroke-dasharray:1.5 5;stroke-linecap:round}
+.zd-fig .zd-approx{fill:var(--zd-s1);fill-opacity:.18;stroke:var(--zd-s1);stroke-width:2;stroke-dasharray:6 4}
 </style>
 <rect class="zd-card" x="0.5" y="0.5" width="719" height="453" rx="8"/>
 <text x="20.0" y="32.0" class="zd-ink zd-b">Next-token distributions at each prefix of a two-token response</text>

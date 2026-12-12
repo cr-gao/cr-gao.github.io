@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 288" role="img" aria-label="Three panels, each showing distributions as regions of a plane. In variational inference and in KL-regularized RL a prior region contains a posterior region with a dotted outline, and a circle for the approximation overlaps it. In on-policy distillation there is no prior region, the posterior is the teacher with a solid outline, and the circle is the student.">
+<style>
+.zd-fig{--zd-surface:#ffffff;--zd-ink:#191919;--zd-ink2:#666666;--zd-grid:#e7e7e7;--zd-axis:#c2c2c2;--zd-border:rgba(11,11,11,.10);
+--zd-s1:#257de0;--zd-s2:#f47230;--zd-s3:#00b894;--zd-s4:#f2a600;--zd-other:#c2c2c2;--zd-tint:#e6f0fc;--zd-on-s4:#0b0b0b;
+margin:1.5rem 0;overflow-x:auto}
+html[data-theme="dark"] .zd-fig{--zd-surface:#191919;--zd-ink:#efefef;--zd-ink2:#9c9c9c;--zd-grid:#303030;--zd-axis:#474747;
+--zd-border:rgba(255,255,255,.10);--zd-s1:#338ced;--zd-s2:#e76624;--zd-s3:#00a888;--zd-s4:#d28e05;--zd-other:#474747;--zd-tint:#14304f;--zd-on-s4:#ffffff}
+.zd-fig svg{display:block;width:100%;min-width:600px;height:auto;font-family:system-ui,-apple-system,"Segoe UI",sans-serif}
+.zd-fig figcaption{color:var(--zd-ink2);font-size:.85rem;margin-top:.5rem}
+.zd-fig .zd-card{fill:var(--zd-surface);stroke:var(--zd-border)}
+.zd-fig text{fill:var(--zd-ink2);font-size:12px}
+.zd-fig .zd-ink{fill:var(--zd-ink)}
+.zd-fig .zd-b{font-weight:600}
+.zd-fig .zd-in{fill:#ffffff;font-size:11px}
+.zd-fig .zd-num{font-variant-numeric:tabular-nums}
+.zd-fig .zd-grid{stroke:var(--zd-grid);stroke-width:1}
+.zd-fig .zd-axis{stroke:var(--zd-axis);stroke-width:1}
+.zd-fig .zd-gap{stroke:var(--zd-surface);stroke-width:2}
+.zd-fig .zd-f1{fill:var(--zd-s1)}.zd-fig .zd-f2{fill:var(--zd-s2)}.zd-fig .zd-f3{fill:var(--zd-s3)}.zd-fig .zd-f4{fill:var(--zd-s4)}
+.zd-fig .zd-f5{fill:var(--zd-other)}
+.zd-fig .zd-l1{stroke:var(--zd-s1)}.zd-fig .zd-l2{stroke:var(--zd-s2)}
+.zd-fig .zd-line{fill:none;stroke-width:2;stroke-linejoin:round;stroke-linecap:round}
+.zd-fig .zd-moved{fill:var(--zd-tint);stroke:var(--zd-s1);stroke-width:1.5}
+.zd-fig .zd-kept{fill:none;stroke:var(--zd-axis);stroke-width:1}
+.zd-fig .zd-arrow{stroke:var(--zd-s1);stroke-width:2;fill:none}
+.zd-fig .zd-head{fill:var(--zd-s1)}
+.zd-fig .zd-math{font-family:Georgia,'Times New Roman',serif;font-style:italic;font-size:15px}
+.zd-fig .zd-sub{font-size:10px}
+.zd-fig .zd-on{fill:#ffffff}
+.zd-fig .zd-later{fill:var(--zd-tint)}
+.zd-fig .zd-earlier{fill:none;stroke:var(--zd-axis);stroke-width:1}
+.zd-fig .zd-panel{fill:none;stroke:var(--zd-grid);stroke-width:1}
+.zd-fig .zd-link{fill:none;stroke:var(--zd-axis);stroke-width:1.5}
+.zd-fig .zd-prior{fill:var(--zd-grid);stroke:var(--zd-axis);stroke-width:1}
+.zd-fig .zd-post{stroke:var(--zd-s2);stroke-width:2;stroke-linejoin:round}
+.zd-fig .zd-known{fill:var(--zd-s2);fill-opacity:.22}
+.zd-fig .zd-hidden{fill:none;stroke-dasharray:1.5 5;stroke-linecap:round}
+.zd-fig .zd-approx{fill:var(--zd-s1);fill-opacity:.18;stroke:var(--zd-s1);stroke-width:2;stroke-dasharray:6 4}
+</style>
+<rect class="zd-card" x="0.5" y="0.5" width="719" height="287" rx="8"/>
+<rect class="zd-prior" x="20.0" y="20" width="14" height="14" rx="7"/>
+<text x="42.0" y="31.5">prior</text>
+<rect class="zd-post zd-known" x="99.5" y="20" width="14" height="14" rx="7"/>
+<text x="121.5" y="31.5">posterior, dotted where it has to be inferred</text>
+<rect class="zd-approx" x="431.0" y="20" width="14" height="14" rx="7"/>
+<text x="453.0" y="31.5">approximation</text>
+<g transform="translate(15.0 56.0)"><rect class="zd-panel" x="0" y="0" width="210.0" height="190.0" rx="6"/><ellipse class="zd-prior" cx="105" cy="95" rx="92" ry="78"/><text x="62.0" y="46.0" text-anchor="middle">p(z)</text><path class="zd-post zd-hidden" d="M95 60C115 35 165 40 175 70C185 100 160 105 165 125C170 150 130 160 110 140C95 125 105 110 90 95C78 82 82 72 95 60Z"/><circle class="zd-approx" cx="68" cy="122" r="38"/><text x="134.0" y="84.0" class="zd-ink" text-anchor="middle">p(z | x)</text><text x="64.0" y="126.0" class="zd-ink" text-anchor="middle">q(z | x)</text></g>
+<text x="120.0" y="270.0" class="zd-ink zd-b" text-anchor="middle">Variational inference</text>
+<g transform="translate(255.0 56.0)"><rect class="zd-panel" x="0" y="0" width="210.0" height="190.0" rx="6"/><path class="zd-post zd-known" d="M95 60C115 35 165 40 175 70C185 100 160 105 165 125C170 150 130 160 110 140C95 125 105 110 90 95C78 82 82 72 95 60Z"/><circle class="zd-approx" cx="68" cy="122" r="38"/><text x="134.0" y="84.0" class="zd-ink" text-anchor="middle">teacher</text><text x="64.0" y="126.0" class="zd-ink" text-anchor="middle">student</text></g>
+<text x="360.0" y="270.0" class="zd-ink zd-b" text-anchor="middle">On-policy distillation</text>
+<g transform="translate(495.0 56.0)"><rect class="zd-panel" x="0" y="0" width="210.0" height="190.0" rx="6"/><ellipse class="zd-prior" cx="105" cy="95" rx="92" ry="78"/><text x="62.0" y="46.0" text-anchor="middle">reference</text><path class="zd-post zd-hidden" d="M95 60C115 35 165 40 175 70C185 100 160 105 165 125C170 150 130 160 110 140C95 125 105 110 90 95C78 82 82 72 95 60Z"/><circle class="zd-approx" cx="68" cy="122" r="38"/><text x="134.0" y="76.5" class="zd-ink" text-anchor="middle">optimal</text><text x="134.0" y="91.5" class="zd-ink" text-anchor="middle">policy</text><text x="64.0" y="126.0" class="zd-ink" text-anchor="middle">policy</text></g>
+<text x="600.0" y="270.0" class="zd-ink zd-b" text-anchor="middle">KL-regularized RL</text>
+</svg>
