@@ -1,0 +1,87 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 298" role="img" aria-label="Four by four matrix of score and log ratio products. Both gradients keep the diagonal. Only the sequence gradient keeps later log ratios. Earlier log ratios have zero contribution in expectation.">
+<style>
+.zd-fig{--zd-surface:#ffffff;--zd-ink:#191919;--zd-ink2:#666666;--zd-grid:#e7e7e7;--zd-axis:#c2c2c2;--zd-border:rgba(11,11,11,.10);
+--zd-s1:#257de0;--zd-s2:#f47230;--zd-s3:#00b894;--zd-s4:#f2a600;--zd-other:#c2c2c2;--zd-tint:#e6f0fc;--zd-on-s4:#0b0b0b;
+margin:1.5rem 0;overflow-x:auto}
+html[data-theme="dark"] .zd-fig{--zd-surface:#191919;--zd-ink:#efefef;--zd-ink2:#9c9c9c;--zd-grid:#303030;--zd-axis:#474747;
+--zd-border:rgba(255,255,255,.10);--zd-s1:#338ced;--zd-s2:#e76624;--zd-s3:#00a888;--zd-s4:#d28e05;--zd-other:#474747;--zd-tint:#14304f;--zd-on-s4:#ffffff}
+.zd-fig svg{display:block;width:100%;min-width:600px;height:auto;font-family:system-ui,-apple-system,"Segoe UI",sans-serif}
+.zd-fig figcaption{color:var(--zd-ink2);font-size:.85rem;margin-top:.5rem}
+.zd-fig .zd-card{fill:var(--zd-surface);stroke:var(--zd-border)}
+.zd-fig text{fill:var(--zd-ink2);font-size:12px}
+.zd-fig .zd-ink{fill:var(--zd-ink)}
+.zd-fig .zd-b{font-weight:600}
+.zd-fig .zd-in{fill:#ffffff;font-size:11px}
+.zd-fig .zd-num{font-variant-numeric:tabular-nums}
+.zd-fig .zd-grid{stroke:var(--zd-grid);stroke-width:1}
+.zd-fig .zd-axis{stroke:var(--zd-axis);stroke-width:1}
+.zd-fig .zd-gap{stroke:var(--zd-surface);stroke-width:2}
+.zd-fig .zd-f1{fill:var(--zd-s1)}.zd-fig .zd-f2{fill:var(--zd-s2)}.zd-fig .zd-f3{fill:var(--zd-s3)}.zd-fig .zd-f4{fill:var(--zd-s4)}
+.zd-fig .zd-f5{fill:var(--zd-other)}
+.zd-fig .zd-l1{stroke:var(--zd-s1)}.zd-fig .zd-l2{stroke:var(--zd-s2)}
+.zd-fig .zd-line{fill:none;stroke-width:2;stroke-linejoin:round;stroke-linecap:round}
+.zd-fig .zd-moved{fill:var(--zd-tint);stroke:var(--zd-s1);stroke-width:1.5}
+.zd-fig .zd-kept{fill:none;stroke:var(--zd-axis);stroke-width:1}
+.zd-fig .zd-arrow{stroke:var(--zd-s1);stroke-width:2;fill:none}
+.zd-fig .zd-head{fill:var(--zd-s1)}
+.zd-fig .zd-math{font-family:Georgia,'Times New Roman',serif;font-style:italic;font-size:15px}
+.zd-fig .zd-sub{font-size:10px}
+.zd-fig .zd-on{fill:#ffffff}
+.zd-fig .zd-later{fill:var(--zd-tint)}
+.zd-fig .zd-earlier{fill:none;stroke:var(--zd-axis);stroke-width:1}
+.zd-fig .zd-panel{fill:none;stroke:var(--zd-grid);stroke-width:1}
+.zd-fig .zd-link{fill:none;stroke:var(--zd-axis);stroke-width:1.5}
+</style>
+<rect class="zd-card" x="0.5" y="0.5" width="719" height="297" rx="8"/>
+<text x="250.0" y="30.0" class="zd-ink zd-b" text-anchor="middle">Log ratio</text>
+<text class="zd-ink zd-b" text-anchor="middle" transform="translate(30 176.0) rotate(-90)">Score</text>
+<text x="130.0" y="64.0" class="zd-ink zd-math" text-anchor="middle">d<tspan class="zd-sub" dy="3">1</tspan></text>
+<text x="210.0" y="64.0" class="zd-ink zd-math" text-anchor="middle">d<tspan class="zd-sub" dy="3">2</tspan></text>
+<text x="290.0" y="64.0" class="zd-ink zd-math" text-anchor="middle">d<tspan class="zd-sub" dy="3">3</tspan></text>
+<text x="370.0" y="64.0" class="zd-ink zd-math" text-anchor="middle">d<tspan class="zd-sub" dy="3">4</tspan></text>
+<text x="70.0" y="106.0" class="zd-ink zd-math" text-anchor="middle">s<tspan class="zd-sub" dy="3">1</tspan></text>
+<rect class="zd-f3" x="92.0" y="78.0" width="76.0" height="46.0" rx="4"/>
+<text x="130.0" y="106.0" class="zd-on zd-math" text-anchor="middle">s<tspan class="zd-sub" dy="3">1</tspan><tspan dy="-3"> d</tspan><tspan class="zd-sub" dy="3">1</tspan></text>
+<rect class="zd-later" x="172.0" y="78.0" width="76.0" height="46.0" rx="4"/>
+<text x="210.0" y="106.0" class="zd-ink zd-math" text-anchor="middle">s<tspan class="zd-sub" dy="3">1</tspan><tspan dy="-3"> d</tspan><tspan class="zd-sub" dy="3">2</tspan></text>
+<rect class="zd-later" x="252.0" y="78.0" width="76.0" height="46.0" rx="4"/>
+<text x="290.0" y="106.0" class="zd-ink zd-math" text-anchor="middle">s<tspan class="zd-sub" dy="3">1</tspan><tspan dy="-3"> d</tspan><tspan class="zd-sub" dy="3">3</tspan></text>
+<rect class="zd-later" x="332.0" y="78.0" width="76.0" height="46.0" rx="4"/>
+<text x="370.0" y="106.0" class="zd-ink zd-math" text-anchor="middle">s<tspan class="zd-sub" dy="3">1</tspan><tspan dy="-3"> d</tspan><tspan class="zd-sub" dy="3">4</tspan></text>
+<text x="70.0" y="156.0" class="zd-ink zd-math" text-anchor="middle">s<tspan class="zd-sub" dy="3">2</tspan></text>
+<rect class="zd-earlier" x="92.0" y="128.0" width="76.0" height="46.0" rx="4"/>
+<text x="130.0" y="156.0" class="zd-math" text-anchor="middle">s<tspan class="zd-sub" dy="3">2</tspan><tspan dy="-3"> d</tspan><tspan class="zd-sub" dy="3">1</tspan></text>
+<rect class="zd-f3" x="172.0" y="128.0" width="76.0" height="46.0" rx="4"/>
+<text x="210.0" y="156.0" class="zd-on zd-math" text-anchor="middle">s<tspan class="zd-sub" dy="3">2</tspan><tspan dy="-3"> d</tspan><tspan class="zd-sub" dy="3">2</tspan></text>
+<rect class="zd-later" x="252.0" y="128.0" width="76.0" height="46.0" rx="4"/>
+<text x="290.0" y="156.0" class="zd-ink zd-math" text-anchor="middle">s<tspan class="zd-sub" dy="3">2</tspan><tspan dy="-3"> d</tspan><tspan class="zd-sub" dy="3">3</tspan></text>
+<rect class="zd-later" x="332.0" y="128.0" width="76.0" height="46.0" rx="4"/>
+<text x="370.0" y="156.0" class="zd-ink zd-math" text-anchor="middle">s<tspan class="zd-sub" dy="3">2</tspan><tspan dy="-3"> d</tspan><tspan class="zd-sub" dy="3">4</tspan></text>
+<text x="70.0" y="206.0" class="zd-ink zd-math" text-anchor="middle">s<tspan class="zd-sub" dy="3">3</tspan></text>
+<rect class="zd-earlier" x="92.0" y="178.0" width="76.0" height="46.0" rx="4"/>
+<text x="130.0" y="206.0" class="zd-math" text-anchor="middle">s<tspan class="zd-sub" dy="3">3</tspan><tspan dy="-3"> d</tspan><tspan class="zd-sub" dy="3">1</tspan></text>
+<rect class="zd-earlier" x="172.0" y="178.0" width="76.0" height="46.0" rx="4"/>
+<text x="210.0" y="206.0" class="zd-math" text-anchor="middle">s<tspan class="zd-sub" dy="3">3</tspan><tspan dy="-3"> d</tspan><tspan class="zd-sub" dy="3">2</tspan></text>
+<rect class="zd-f3" x="252.0" y="178.0" width="76.0" height="46.0" rx="4"/>
+<text x="290.0" y="206.0" class="zd-on zd-math" text-anchor="middle">s<tspan class="zd-sub" dy="3">3</tspan><tspan dy="-3"> d</tspan><tspan class="zd-sub" dy="3">3</tspan></text>
+<rect class="zd-later" x="332.0" y="178.0" width="76.0" height="46.0" rx="4"/>
+<text x="370.0" y="206.0" class="zd-ink zd-math" text-anchor="middle">s<tspan class="zd-sub" dy="3">3</tspan><tspan dy="-3"> d</tspan><tspan class="zd-sub" dy="3">4</tspan></text>
+<text x="70.0" y="256.0" class="zd-ink zd-math" text-anchor="middle">s<tspan class="zd-sub" dy="3">4</tspan></text>
+<rect class="zd-earlier" x="92.0" y="228.0" width="76.0" height="46.0" rx="4"/>
+<text x="130.0" y="256.0" class="zd-math" text-anchor="middle">s<tspan class="zd-sub" dy="3">4</tspan><tspan dy="-3"> d</tspan><tspan class="zd-sub" dy="3">1</tspan></text>
+<rect class="zd-earlier" x="172.0" y="228.0" width="76.0" height="46.0" rx="4"/>
+<text x="210.0" y="256.0" class="zd-math" text-anchor="middle">s<tspan class="zd-sub" dy="3">4</tspan><tspan dy="-3"> d</tspan><tspan class="zd-sub" dy="3">2</tspan></text>
+<rect class="zd-earlier" x="252.0" y="228.0" width="76.0" height="46.0" rx="4"/>
+<text x="290.0" y="256.0" class="zd-math" text-anchor="middle">s<tspan class="zd-sub" dy="3">4</tspan><tspan dy="-3"> d</tspan><tspan class="zd-sub" dy="3">3</tspan></text>
+<rect class="zd-f3" x="332.0" y="228.0" width="76.0" height="46.0" rx="4"/>
+<text x="370.0" y="256.0" class="zd-on zd-math" text-anchor="middle">s<tspan class="zd-sub" dy="3">4</tspan><tspan dy="-3"> d</tspan><tspan class="zd-sub" dy="3">4</tspan></text>
+<rect class="zd-f3" x="448.0" y="86.0" width="16" height="16" rx="3"/>
+<text x="474.0" y="99.0" class="zd-ink zd-b">Same token</text>
+<text x="474.0" y="119.0">Both updates keep this term.</text>
+<rect class="zd-later" x="448.0" y="152.0" width="16" height="16" rx="3"/>
+<text x="474.0" y="165.0" class="zd-ink zd-b">Later log ratio</text>
+<text x="474.0" y="185.0">Only the sequence update keeps it.</text>
+<rect class="zd-earlier" x="448.0" y="218.0" width="16" height="16" rx="3"/>
+<text x="474.0" y="231.0" class="zd-ink zd-b">Earlier log ratio</text>
+<text x="474.0" y="251.0">Zero in expectation.</text>
+</svg>
