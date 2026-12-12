@@ -11,6 +11,11 @@ toc:
 
 On-policy distillation (OPD) trains a student on its own samples, scored by a teacher. This post reads reverse-KL OPD as variational inference: the teacher is the posterior and the student is its approximation.
 
+<figure class="zd-fig">
+{% include opd/regions.svg %}
+<figcaption>Figure 1. A region stands for where a distribution puts its probability. In variational inference and in KL-regularized RL the posterior lies inside a prior and has to be inferred. In on-policy distillation the posterior is the teacher, which we can evaluate directly. In each case a simpler distribution is fitted to it.</figcaption>
+</figure>
+
 **The student decides how often it reaches a prefix and what it says once it gets there.** The variational objective depends on both. The token-level update, which trains each token with a discount factor of zero, holds the prefix fixed and differentiates the next-token distribution.
 
 ## The teacher as a posterior
@@ -41,14 +46,7 @@ $$
 \end{aligned}
 $$
 
-The prompt distribution drops out of the gradient. We don't need a reward model or any assumption about how the teacher was trained. In a typical inference problem the posterior is expensive to normalize. Here we can already ask the teacher for normalized probabilities. What we want is a student that can generate from a similar distribution on its own.
-
-Figure 1 puts this next to ordinary variational inference, and next to the KL-regularized RL problem that comes up at the end.
-
-<figure class="zd-fig">
-{% include opd/regions.svg %}
-<figcaption>Figure 1. A region stands for where a distribution puts its probability. In variational inference and in KL-regularized RL the posterior lies inside a prior and has to be inferred. In on-policy distillation the posterior is the teacher, which we can evaluate directly. In each case a simpler distribution is fitted to it.</figcaption>
-</figure>
+The prompt distribution drops out of the gradient. We don't need a reward model or any assumption about how the teacher was trained. In a typical inference problem the posterior is expensive to normalize. Here we can already ask the teacher for normalized probabilities. This is the difference between the dotted and the solid outline in Figure 1. What we want is a student that can generate from a similar distribution on its own.
 
 ## Differentiate the distribution over responses
 
