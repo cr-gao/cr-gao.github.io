@@ -62,7 +62,7 @@ rollout 每次生成一个 token，actor 则把多条完整的序列拼在一起
 
 接下来比较两个引擎对同一个算子的实现。以 RMSNorm 为例，两次完整前向中，传入 RMSNorm 的 hidden state 可能已经不同。给两边的 RMSNorm 输入同一份 hidden state，就能单独看出归一化这一步带来的差异。
 
-Transformers 先把归一化结果转回 bf16，再乘以权重。vLLM 还会把残差相加和归一化融合到一个 kernel 里，直接用舍入前的 `x + residual` 做归一化。两边计算的是同一个公式，舍入却发生在不同的位置。
+这里有两处舍入。第一处是 RMSNorm 的权重乘法。Transformers 先把归一化结果转成 bf16，再乘以权重。vLLM 的默认 kernel 在 fp32 下做完乘法，最后才舍入。第二处是残差相加。Transformers 先把 `x + residual` 舍入到 bf16，再做归一化。vLLM 的融合 kernel 直接对舍入前的和做归一化。
 
 对齐时，可以选择其中一边的实现作为参照。对于 RMSNorm、残差相加、旋转位置编码（RoPE）和混合专家（MoE）的路由，vLLM-Omni 通过 [`hf_numerics`](https://github.com/vllm-project/vllm-omni/pull/8186) 复现 Transformers 的运算顺序。对于 attention 和 MoE 中的 experts，actor 直接使用 vLLM 的 kernel。
 
@@ -73,7 +73,7 @@ Transformers 先把归一化结果转回 bf16，再乘以权重。vLLM 还会把
 
 **RoPE 的频率和旋转。** RoPE 先根据位置和逆频率计算角度，再按这个角度旋转 Q 和 K。两边要得到相同的角度，首先要用相同的逆频率。
 
-Transformers 将逆频率 `inv_freq` 保存在浮点 buffer 中。调用 `model.to(torch.bfloat16)` 时，这个 buffer 会随模型权重一起转成 bf16。之后即使在 fp32 下计算角度，输入的逆频率也已经舍入过一次。rollout 则始终保留 fp32 的逆频率。
+Transformers 将逆频率 `inv_freq` 保存在浮点 buffer 中。调用 `model.to(torch.bfloat16)` 时，这个 buffer 会随模型权重一起转成 bf16。之后即使在 fp32 下计算角度，输入的逆频率也已经舍入过一次。
 
 actor 可以用一个整数 buffer 保存 fp32 逆频率的原始比特。
 
@@ -83,7 +83,9 @@ inv_freq_bits = inv_freq.float().view(torch.int32)
 freqs = position_ids[..., None].float() * inv_freq_bits.view(torch.float32)
 ```
 
-`view` 改变的是同一段内存的读取方式。模型转换浮点精度时会跳过整数 buffer，计算角度时再把它视为 fp32。至于旋转 Q 和 K 这一步，rollout 通过 `hf_numerics` 使用和 Transformers 相同的运算顺序。
+`view` 改变的是同一段内存的读取方式。模型转换浮点精度时会跳过整数 buffer，计算角度时再把它视为 fp32。
+
+rollout 侧也换了实现。启用 `hf_numerics` 后，`HFNumericsRotaryEmbedding` 和 Transformers 一样，在 CPU 上用 fp32 计算 `inv_freq`。每次前向时，`hf_mrope` 将位置和逆频率按元素相乘，再旋转 Q 和 K。两边都用 fp32 做逐元素乘法，因为在 vLLM 的 batch invariance 模式下，批量矩阵乘法会按 TF32 精度计算。
 
 **Attention。** rollout 在 Hopper 上用 FlashAttention-3 逐个 token 解码。actor 通过 `AttentionInterface` 注册 vLLM 使用的 FlashAttention-3 变长序列 kernel。它根据 position ID 何时回到 0 找出每条序列的起点，这样就能在一次前向中分别计算多条回复的 attention。
 
@@ -122,7 +124,7 @@ class _ValueWithGradientOf(torch.autograd.Function):
 
 ## 张量并行中的求和顺序 {#tensor-parallel-rollouts}
 
-权重相同之后，还要考虑一次矩阵乘法被拆成了几份。以 attention 的输出投影 `o_proj` 为例，rollout 使用四路张量并行（TP=4）时，每个 rank 负责四分之一的输入特征和对应的权重，先算出一份 bf16 的部分和。启用 batch invariance 后，vLLM 的 all-reduce 按 rank 顺序用 fp32 累加这四份部分和，再把结果转回 bf16。
+权重相同之后，还要考虑一次矩阵乘法被拆成了几份。以 attention 的输出投影 `o_proj` 为例，rollout 使用四路张量并行（TP=4）时，每个 rank 负责四分之一的输入特征和对应的权重，先算出一份 bf16 的部分和。启用 batch invariance 后，vLLM 的 all-reduce 按 rank 顺序用 fp32 累加这四份部分和，再把结果转回 bf16。TP 大于 2 时，这种固定顺序的 all-reduce 要求 GPU 两两直连。
 
 如果 actor 对所有输入特征做一次矩阵乘法，就少了对每份部分和的舍入。因此，actor 按 rollout 的 TP 切分 `o_proj` 和 MoE experts，在本地按相同顺序累加。
 
@@ -136,11 +138,11 @@ def _tensor_parallel_sum(partials: list[torch.Tensor]) -> torch.Tensor:
 
 ## 从 logits 到 log-prob {#keeping-it-at-zero}
 
-模型输出 logits 后，还要算出采样 token 的 log-prob。这里同样涉及求和顺序，因为归一化需要对整个词表求和。
+最后一步是从 logits 算出采样 token 的 log-prob。图 2 和图 3 的训练使用 vLLM 0.33.0，其中的 V1 sampler 先把 logits 转成 fp32，对整个词表做 `log_softmax`，再用 `gather` 取出采样 token 对应的值。[verl #8026](https://github.com/verl-project/verl/pull/8026) 在 actor 上复现了这一计算顺序。
 
-vLLM 0.33.0 的 V1 sampler 先用 fp32 计算整个词表的 `log_softmax`，再用 `gather` 取出采样 token 对应的值。0.35.0 的 V2 sampler 则用 Triton kernel 分块计算。分块改变了浮点数的累加顺序，所以即使输入相同的 logits，两种算法也可能得到不同的 log-prob。
+vLLM 从 0.34.0 起移除了 V1。当整个 batch 的温度都是 `T = 1` 时，V2 sampler 直接把模型输出的 bf16 logits 传给 `compute_token_logprobs`。[verl #9208](https://github.com/verl-project/verl/pull/9208) 用同一组数值做了对照。输入 fp32 时，V2 kernel 和启用 batch invariance 的 fp32 `log_softmax` 在 4,096 行上的结果逐位相同。换成 bf16 输入后，其中 103 行的结果在最后一位出现了差异。
 
-因此，actor 会根据 sampler 的实现选择计算方式。使用 V1 时，actor 按相同顺序做 `log_softmax` 和 `gather`。使用 V2 时，actor [直接调用 sampler 的 kernel](https://github.com/verl-project/verl/pull/9208)。
+温度缩放还会引入另一处舍入。以 `T = 0.7` 为例，V1 计算 `x / T`，V2 则在 logits 的 fp32 副本上计算 `x * (1 / T)`。更新后的 verl 在 GPU 上启用 batch invariance 时，直接使用 V2 的 kernel。需要缩放时先调用 `apply_temperature`，再用 `compute_token_logprobs` 计算采样 token 的 log-prob。
 
 ## 权重更新后的训推一致性 {#results}
 
@@ -150,7 +152,7 @@ vLLM 0.33.0 的 V1 sampler 先用 fp32 计算整个词表的 `log_softmax`，再
 
 <figure class="zd-fig">
 {% include zero_diff/zh/mismatch.svg %}
-<figcaption>图 2. 每步 log-prob 不同的回复 token 占比。48 层 Qwen3-Omni thinker，rollout TP=2，两组均使用 FlashAttention-3，对照组关闭两侧的 batch invariance。</figcaption>
+<figcaption>图 2. 每步 log-prob 不同的回复 token 占比。48 层 Qwen3-Omni thinker，rollout TP=2。右图冻结了 experts，对应图 3 的第三组。两组均使用 FlashAttention-3，对照组关闭两侧的 batch invariance。</figcaption>
 </figure>
 
 ## 生成时间和训练步耗时 {#cost}
@@ -161,7 +163,7 @@ rollout 每生成一个 token 都要执行一次解码，而 LoRA 权重每次�
 
 <figure class="zd-fig">
 {% include zero_diff/zh/step_time.svg %}
-<figcaption>图 3. 每步 16 个 prompt，每个采样两次，取第 2 到第 7 步的平均耗时。rollout TP=2，vLLM 0.33.0。前三组使用两张 H20，最后一组使用四张 H20，时间刻度单独标出。</figcaption>
+<figcaption>图 3. 每步 16 个 prompt，每个采样两次，取第 2 到第 7 步的平均耗时。rollout TP=2，vLLM 0.33.0。前三组使用两张 H20，最后一组使用四张 H20，时间刻度单独标出。对照组关闭 true_on_policy 和 batch invariance。</figcaption>
 </figure>
 
 **短回复。** 在图 3 的第一组 LoRA 训练中，模型遇到结束符就停止生成，每步约有 3,300 个回复 token。生成多用了 1.51 秒，权重同步却节省了 2.44 秒。节省的时间主要来自前面提到的合并函数。在 GPU 上用 bf16 合并完整权重耗时 0.42 秒，原先在各个 rank 的分片上合并需要 2.62 秒。计入重算和更新后，每步耗时从 12.57 秒降至 11.20 秒。
@@ -170,11 +172,16 @@ rollout 每生成一个 token 都要执行一次解码，而 LoRA 权重每次�
 
 采样和重算的 log-prob 逐位相同时，训练可以直接把 `rollout_log_probs` 用作 `old_log_probs`，省去一次 actor 前向。开启 `bypass_mode` 后，长回复这组的每步耗时降至 32.54 秒，相对开销从 16% 降至 11%。
 
+**训练 experts 的开销。** 第三组冻结 experts，只更新模型的其他参数。第四组也训练 experts。为容纳这些参数和对应的优化器状态，训练用了四张 H20，并在训练和生成之间将它们卸载到主机内存。开启 `true_on_policy` 后，第三组的重算、更新和同步共用 12.96 秒，第四组这三项合计用时 62.28 秒。
+
+**多算一次 experts，为什么 actor 的更新用时更短？** 以长回复的 LoRA 训练为例，重算从 2.52 秒缩短到 1.84 秒，更新从 8.56 秒缩短到 6.62 秒。这两个阶段都要计算 log-prob。另一组训练的 profiler 记录里，对照组逐行计算 log-prob，一次更新调用了 4,198 次 `log_softmax`。对齐 V1 sampler 后，actor 每次调用都能处理多行，重算和更新都减少了逐行调用的开销。
+
 ## 在 verl-omni 中启用逐位对齐 {#status-and-thanks}
 
-<a id="not-tested"></a>
-在 Qwen3-Omni thinker 的纯文本训练中，可以通过 `actor_rollout_ref.model.true_on_policy=true` 开启逐位对齐。本文使用同步 trainer，设置 `temperature=1`、`top_p=1`、`top_k=-1`，关闭 prefix caching。完整设置见[配置文档](https://github.com/verl-project/verl-omni/blob/main/docs/algo/true_on_policy.md)。
+Qwen3-Omni thinker 的[配置文档](https://github.com/verl-project/verl-omni/blob/main/docs/algo/true_on_policy.md)介绍了 [TP=1 的全参训练](https://github.com/verl-project/verl-omni/pull/898)。本文的 LoRA 和 actor 侧 TP 使用了仍在评审中的 [verl-omni #952](https://github.com/verl-project/verl-omni/pull/952)。rollout 的 TP 大于 1 时，还需要 [vLLM-Omni #11051](https://github.com/vllm-project/vllm-omni/pull/11051) 的支持。
 
-[verl-omni #898](https://github.com/verl-project/verl-omni/pull/898) 支持 TP=1 的全参训练。[vLLM-Omni #11051](https://github.com/vllm-project/vllm-omni/pull/11051) 支持 rollout 侧的 TP。LoRA 和 actor 侧的 TP 实现见正在评审的 [verl-omni #952](https://github.com/verl-project/verl-omni/pull/952)。
+在 Hopper GPU 上训练纯文本时，使用未量化的 Triton MoE 后端（`--moe-backend triton`），同时设置 `actor_rollout_ref.model.true_on_policy=true` 和 `actor_rollout_ref.actor.fsdp_config.batch_invariant=true`。LoRA 训练还需要使用 FSDP2，并设置 `actor_rollout_ref.model.lora.merge=true`。
+
+同步 trainer 需要 rollout 返回采样时的 log-prob（`actor_rollout_ref.rollout.calculate_log_probs=true`）。采样时设置 `temperature=1`、`top_p=1`、`top_k=-1`，关闭 prefix caching。
 
 换用新的模型配置时，先保留重算（`bypass_mode=false`）。如果 [actor 两次前向](https://github.com/verl-project/verl/pull/8026)的差异数为 0，而[采样和重算](https://github.com/verl-project/verl/pull/8025)的差异数大于 0，就可以从同一条回复入手，先看换一个 batch 是否改变结果，再给两边的算子传入相同的输入，找到第一个出现差异的位置。
