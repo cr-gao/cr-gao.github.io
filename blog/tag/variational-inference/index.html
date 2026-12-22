@@ -76,9 +76,9 @@ ninja.data = [{
             window.location.href = "/blog/2026/score-centering-sampler-policy/";
           
         },
-      },{id: "post-zero-mismatched-log-probs-bitwise-on-policy-rl-for-qwen3-omni-across-hf-fsdp-and-vllm-omni",
+      },{id: "post-zero-mismatched-log-probs-bitwise-on-policy-rl-for-qwen3-omni-in-verl-omni-and-vllm-omni",
         
-          title: "Zero mismatched log-probs: bitwise on-policy RL for Qwen3-Omni across HF + FSDP and...",
+          title: "Zero mismatched log-probs: bitwise on-policy RL for Qwen3-Omni in verl-omni and vLLM-Omni",
         
         description: "How the trainer and the sampler were made to compute the same log-probs bit for bit, for full-parameter and LoRA training and for tensor-parallel rollouts.",
         section: "Posts",
@@ -113,6 +113,11 @@ ninja.data = [{
           description: "Stanford CS336 assignments — FSDP, a FlashAttention Triton kernel, and a KV cache, all inside a Transformer LM built from the ground up.",
           section: "Projects",handler: () => {
               window.location.href = "/projects/cs336-llm-systems/";
+            },},{id: "zh-训推-log-prob-零差异-verl-omni-与-vllm-omni-上-qwen3-omni-的逐比特-on-policy-rl",
+          title: '训推 log-prob 零差异：verl-omni 与 vLLM-Omni 上 Qwen3-Omni 的逐比特 on-policy RL',
+          description: "让训练侧和采样侧算出逐比特相同的 log-prob，覆盖全参数训练、LoRA 训练和张量并行的 rollout。",
+          section: "Zh",handler: () => {
+              window.location.href = "/blog/2026/bitwise-on-policy-qwen3-omni/zh/";
             },},{
         id: 'social-email',
         title: 'email',
