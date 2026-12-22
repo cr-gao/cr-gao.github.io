@@ -142,7 +142,7 @@ ninja.data = [{
         
           title: "Bitwise on-policy RL for Qwen3-Omni in verl-omni",
         
-        description: "Tracing a log-prob mismatch between Transformers and vLLM-Omni through a training step, from the RoPE buffers to the LoRA weight export.",
+        description: "Why the same token can have different log-probabilities at sampling time and during training, and how matching them affects step time on Qwen3-Omni.",
         section: "Posts",
         handler: () => {
           
@@ -177,7 +177,7 @@ ninja.data = [{
               window.location.href = "/projects/cs336-llm-systems/";
             },},{id: "zh-在-verl-omni-里对齐-qwen3-omni-的训推-log-prob",
           title: '在 verl-omni 里对齐 Qwen3-Omni 的训推 log-prob',
-          description: "用同一批 token 排查 Transformers 和 vLLM-Omni 的数值差异，实测全参训练、LoRA 和张量并行 rollout 下的误差与耗时。",
+          description: "同一个 token 在采样、重算和更新时各有一份 log-prob。以 Qwen3-Omni 为例，分析三次计算产生差异的原因，以及逐位对齐对训练耗时的影响。",
           section: "Zh",handler: () => {
               window.location.href = "/blog/2026/bitwise-on-policy-qwen3-omni/zh/";
             },},{
