@@ -1,0 +1,103 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 508" role="img" aria-label="每个部件由哪一侧改动：attention、experts、RoPE 频率、log-prob 公式、张量并行求和与 LoRA 由 actor 向 rollout 看齐；RMSNorm、残差相加、RoPE 与 MoE 路由由 rollout 向 actor 看齐">
+<style>
+.zd-fig{--zd-surface:#ffffff;--zd-ink:#191919;--zd-ink2:#666666;--zd-grid:#e7e7e7;--zd-axis:#c2c2c2;--zd-border:rgba(11,11,11,.10);
+--zd-s1:#257de0;--zd-s2:#f47230;--zd-s3:#00b894;--zd-s4:#f2a600;--zd-other:#c2c2c2;--zd-tint:#e6f0fc;--zd-on-s4:#0b0b0b;
+margin:1.5rem 0;overflow-x:auto}
+html[data-theme="dark"] .zd-fig{--zd-surface:#191919;--zd-ink:#efefef;--zd-ink2:#9c9c9c;--zd-grid:#303030;--zd-axis:#474747;
+--zd-border:rgba(255,255,255,.10);--zd-s1:#338ced;--zd-s2:#e76624;--zd-s3:#00a888;--zd-s4:#d28e05;--zd-other:#474747;--zd-tint:#14304f;--zd-on-s4:#ffffff}
+.zd-fig svg{display:block;width:100%;min-width:600px;height:auto;font-family:system-ui,-apple-system,"Segoe UI",sans-serif}
+.zd-fig figcaption{color:var(--zd-ink2);font-size:.85rem;margin-top:.5rem}
+.zd-fig .zd-card{fill:var(--zd-surface);stroke:var(--zd-border)}
+.zd-fig text{fill:var(--zd-ink2);font-size:12px}
+.zd-fig .zd-ink{fill:var(--zd-ink)}
+.zd-fig .zd-b{font-weight:600}
+.zd-fig .zd-halo{paint-order:stroke;stroke:var(--zd-surface);stroke-width:4px;stroke-linejoin:round}
+.zd-fig .zd-in{fill:#ffffff;font-size:11px}
+.zd-fig .zd-num{font-variant-numeric:tabular-nums}
+.zd-fig .zd-grid{stroke:var(--zd-grid);stroke-width:1}
+.zd-fig .zd-axis{stroke:var(--zd-axis);stroke-width:1}
+.zd-fig .zd-gap{stroke:var(--zd-surface);stroke-width:2}
+.zd-fig .zd-f1{fill:var(--zd-s1)}.zd-fig .zd-f2{fill:var(--zd-s2)}.zd-fig .zd-f3{fill:var(--zd-s3)}.zd-fig .zd-f4{fill:var(--zd-s4)}
+.zd-fig .zd-f5{fill:var(--zd-other)}
+.zd-fig .zd-l1{stroke:var(--zd-s1)}.zd-fig .zd-l2{stroke:var(--zd-s2)}
+.zd-fig .zd-line{fill:none;stroke-width:2;stroke-linejoin:round;stroke-linecap:round}
+.zd-fig .zd-moved{fill:var(--zd-tint);stroke:var(--zd-s1);stroke-width:1.5}
+.zd-fig .zd-kept{fill:none;stroke:var(--zd-axis);stroke-width:1}
+.zd-fig .zd-arrow{stroke:var(--zd-s1);stroke-width:2;fill:none}
+.zd-fig .zd-head{fill:var(--zd-s1)}
+</style>
+<rect class="zd-card" x="0.5" y="0.5" width="719" height="507" rx="8"/>
+<rect class="zd-moved" x="20" y="16" width="14" height="12" rx="3"/>
+<text x="40.0" y="26.5">为对齐另一侧而改动</text>
+<rect class="zd-kept" x="250" y="16" width="14" height="12" rx="3"/>
+<text x="270.0" y="26.5">保持原样</text>
+<line class="zd-arrow" x1="360" y1="22" x2="380" y2="22"/><path class="zd-head" d="M386,22 l-8,-4.5 v9 z"/>
+<text x="392.0" y="26.5">看齐</text>
+<text x="299.0" y="58.0" class="zd-ink zd-b" text-anchor="middle">HF actor（Transformers + FSDP2）</text>
+<text x="577.0" y="58.0" class="zd-ink zd-b" text-anchor="middle">vLLM-Omni rollout</text>
+<text x="20.0" y="96.0" class="zd-ink zd-b">Attention</text>
+<rect class="zd-moved" x="176" y="70" width="246" height="44" rx="6"/>
+<text x="299.0" y="89.0" class="zd-ink" text-anchor="middle">注册的 attention 函数</text>
+<text x="299.0" y="105.0" text-anchor="middle">调用 FlashAttention-3 varlen kernel</text>
+<rect class="zd-kept" x="454" y="70" width="246" height="44" rx="6"/>
+<text x="577.0" y="89.0" class="zd-ink" text-anchor="middle">Hopper 上的 FlashAttention-3</text>
+<text x="577.0" y="105.0" text-anchor="middle">vLLM 原样</text>
+<line class="zd-arrow" x1="427" y1="92" x2="442" y2="92"/><path class="zd-head" d="M449,92 l-8,-4.5 v9 z"/>
+<text x="20.0" y="150.0" class="zd-ink zd-b">MoE experts</text>
+<rect class="zd-moved" x="176" y="124" width="246" height="44" rx="6"/>
+<text x="299.0" y="143.0" class="zd-ink" text-anchor="middle">注册的 experts 实现</text>
+<text x="299.0" y="159.0" text-anchor="middle">返回 fused_experts 的输出</text>
+<rect class="zd-kept" x="454" y="124" width="246" height="44" rx="6"/>
+<text x="577.0" y="143.0" class="zd-ink" text-anchor="middle">fused_experts kernel</text>
+<text x="577.0" y="159.0" text-anchor="middle">vLLM 原样</text>
+<line class="zd-arrow" x1="427" y1="146" x2="442" y2="146"/><path class="zd-head" d="M449,146 l-8,-4.5 v9 z"/>
+<text x="20.0" y="204.0" class="zd-ink zd-b">RoPE 频率</text>
+<rect class="zd-moved" x="176" y="178" width="246" height="44" rx="6"/>
+<text x="299.0" y="197.0" class="zd-ink" text-anchor="middle">替换的 rotary embedding</text>
+<text x="299.0" y="213.0" text-anchor="middle">逐元素 fp32，按 int32 比特位存放</text>
+<rect class="zd-kept" x="454" y="178" width="246" height="44" rx="6"/>
+<text x="577.0" y="197.0" class="zd-ink" text-anchor="middle">逐元素 fp32</text>
+<text x="577.0" y="213.0" text-anchor="middle">未改动</text>
+<line class="zd-arrow" x1="427" y1="200" x2="442" y2="200"/><path class="zd-head" d="M449,200 l-8,-4.5 v9 z"/>
+<text x="20.0" y="258.0" class="zd-ink zd-b">Log-prob 公式</text>
+<rect class="zd-moved" x="176" y="232" width="246" height="44" rx="6"/>
+<text x="299.0" y="251.0" class="zd-ink" text-anchor="middle">fp32 log_softmax 后 gather</text>
+<text x="299.0" y="267.0" text-anchor="middle">取代 verl 原有的两条分支</text>
+<rect class="zd-kept" x="454" y="232" width="246" height="44" rx="6"/>
+<text x="577.0" y="251.0" class="zd-ink" text-anchor="middle">fp32 log_softmax 后 gather</text>
+<text x="577.0" y="267.0" text-anchor="middle">sampler 自己的公式</text>
+<line class="zd-arrow" x1="427" y1="254" x2="442" y2="254"/><path class="zd-head" d="M449,254 l-8,-4.5 v9 z"/>
+<text x="20.0" y="312.0" class="zd-ink zd-b">TP &gt; 1 的部分和</text>
+<rect class="zd-moved" x="176" y="286" width="246" height="44" rx="6"/>
+<text x="299.0" y="305.0" class="zd-ink" text-anchor="middle">按 rank 拆分 o_proj 和 experts</text>
+<text x="299.0" y="321.0" text-anchor="middle">fp32 下累加部分结果，只舍入一次</text>
+<rect class="zd-kept" x="454" y="286" width="246" height="44" rx="6"/>
+<text x="577.0" y="305.0" class="zd-ink" text-anchor="middle">固定顺序的 fp32 all-reduce</text>
+<text x="577.0" y="321.0" text-anchor="middle">batch invariance 下</text>
+<line class="zd-arrow" x1="427" y1="308" x2="442" y2="308"/><path class="zd-head" d="M449,308 l-8,-4.5 v9 z"/>
+<text x="20.0" y="366.0" class="zd-ink zd-b">LoRA</text>
+<rect class="zd-moved" x="176" y="340" width="246" height="44" rx="6"/>
+<text x="299.0" y="359.0" class="zd-ink" text-anchor="middle">linear 以 W + B·A·scaling 前向</text>
+<text x="299.0" y="375.0" text-anchor="middle">与导出共用同一种合并</text>
+<rect class="zd-kept" x="454" y="340" width="246" height="44" rx="6"/>
+<text x="577.0" y="359.0" class="zd-ink" text-anchor="middle">合并后的普通权重</text>
+<text x="577.0" y="375.0" text-anchor="middle">没有 LoRA 算子</text>
+<line class="zd-arrow" x1="427" y1="362" x2="442" y2="362"/><path class="zd-head" d="M449,362 l-8,-4.5 v9 z"/>
+<text x="20.0" y="406.0" class="zd-ink zd-b">RMSNorm、</text>
+<text x="20.0" y="421.0" class="zd-ink zd-b">残差相加、RoPE、</text>
+<text x="20.0" y="436.0" class="zd-ink zd-b">MoE 路由</text>
+<rect class="zd-kept" x="176" y="394" width="246" height="44" rx="6"/>
+<text x="299.0" y="413.0" class="zd-ink" text-anchor="middle">原生 Transformers 模块</text>
+<text x="299.0" y="429.0" text-anchor="middle">未改动</text>
+<rect class="zd-moved" x="454" y="394" width="246" height="44" rx="6"/>
+<text x="577.0" y="413.0" class="zd-ink" text-anchor="middle">hf_numerics custom op</text>
+<text x="577.0" y="429.0" text-anchor="middle">Hugging Face 的顺序与舍入</text>
+<line class="zd-arrow" x1="434" y1="416" x2="449" y2="416"/><path class="zd-head" d="M427,416 l8,-4.5 v9 z"/>
+<text x="20.0" y="474.0" class="zd-ink zd-b">Batch invariance</text>
+<rect class="zd-moved" x="176" y="448" width="246" height="44" rx="6"/>
+<text x="299.0" y="467.0" class="zd-ink" text-anchor="middle">fsdp_config.batch_invariant</text>
+<text x="299.0" y="483.0" text-anchor="middle">打开</text>
+<rect class="zd-moved" x="454" y="448" width="246" height="44" rx="6"/>
+<text x="577.0" y="467.0" class="zd-ink" text-anchor="middle">VLLM_BATCH_INVARIANT=1</text>
+<text x="577.0" y="483.0" text-anchor="middle">打开</text>
+</svg>

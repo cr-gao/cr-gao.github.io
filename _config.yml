@@ -180,6 +180,9 @@ collections:
     output: true
   projects:
     output: true
+  zh:
+    output: true
+    permalink: /blog/:year/:title/zh/
 
 # -----------------------------------------------------------------------------
 # Jekyll settings

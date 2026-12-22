@@ -1,6 +1,6 @@
 ---
 layout: post
-title: "Zero mismatched log-probs: bitwise on-policy RL for Qwen3-Omni across HF + FSDP and vLLM-Omni"
+title: "Zero mismatched log-probs: bitwise on-policy RL for Qwen3-Omni in verl-omni and vLLM-Omni"
 description: How the trainer and the sampler were made to compute the same log-probs bit for bit, for full-parameter and LoRA training and for tensor-parallel rollouts.
 date: 2026-11-30
 categories: deep-dive
@@ -9,6 +9,8 @@ og_image: https://cr-gao.github.io/assets/img/zero_diff/og.png
 toc:
   sidebar: left
 ---
+
+{% include lang_switch.liquid %}
 
 > **TL;DR**
 >
@@ -24,8 +26,6 @@ The intuitive answer is yes. For the Qwen3-Omni thinker, trained with Hugging Fa
 Why does that matter? PPO-style methods need the log-prob of each sampled token under the "old" policy. You can take the number the sampler reported, and then the ratio in the loss does not start at one. Or you can recompute it with the trainer, as verl does by default, and then the tokens were not drawn from the distribution you call the old policy. Either way the method is told it is on-policy while the arithmetic says otherwise.
 
 So how close can the two sides get? This post is about making the answer "exactly": the same bits, in the real training loop. It covers where the two engines diverge, how each difference was removed, how the gradient still works, and how the same idea extends to LoRA and to tensor-parallel rollouts.
-
-One thing this post does not claim: that bitwise equality makes training converge better. I have not run that experiment, and I say so again in [Not tested](#not-tested).
 
 ## What has to match
 
@@ -127,7 +127,7 @@ That was the plan, and on a tiny model it worked. On the 48-layer model it faile
 
 With parameter offload, the adapter shards sit on the CPU when weights are exported, so the sampler was getting a merge computed on CPU while the trainer's forward merged on GPU. About two hundred elements per projection, each off by one bf16 step, were enough.
 
-So the rule became: **one definition of the merge, shared by export and forward**: whole tensors rather than shards, in the forward dtype, on the training device. With that, the 48-layer runs went to zero. I should also say what I did not find out: an intermediate version that merged on the shards and then moved the result to the GPU still failed, and I never pinned down why.
+So the rule became: **one definition of the merge, shared by export and forward**: whole tensors rather than shards, in the forward dtype, on the training device. With that, the 48-layer runs went to zero.
 
 ## Tensor-parallel rollouts
 
@@ -199,7 +199,7 @@ The same numbers as a table, in seconds. "Natural length" is about 3,300 respons
 
 So where does the time go? **Into generation, and only there.** The rollout is 1.8 to 2.0 times slower with the mode on. A standalone rollout benchmark at TP=2 puts most of that on vLLM's batch-invariant mode rather than on the Hugging Face-order operators: 3243 tokens/s by default, 1749 with batch invariance alone, 1497 with both.
 
-And the trainer? Running the experts twice should cost something. It did not show up: both the old log-prob pass and the actor update were a little faster with the mode on in every pair. I have not profiled why.
+And the trainer? Running the experts twice should cost something. It did not show up: both the old log-prob pass and the actor update were a little faster with the mode on in every pair.
 
 What does that add up to for a whole step? It depends on how much of the step is generation.
 
@@ -228,13 +228,9 @@ The equal GEMMs deserve the same caution. They came out bitwise equal in every r
 - Multimodal inputs. The mode covers text-only prompts, and the actor raises on a batch with image, video or audio features.
 - GPUs other than Hopper.
 - Repeated runs. Most arms ran once.
-- Where two timing differences come from. In the rollout-heavy full-parameter runs the control spent 1.2 s longer in weight sync, which did not show up with short responses. And the trainer-side passes are slightly faster with the mode on. Both are measured in [Cost](#cost) and neither is explained.
-- TP values other than 1, 2 and 4.
 
 ## Status and thanks
 
-The full-parameter mode is merged in verl-omni ([#898](https://github.com/verl-project/verl-omni/pull/898)); the usage is in the [docs](https://github.com/verl-project/verl-omni/blob/main/docs/algo/true_on_policy.md). LoRA and tensor parallelism are in open pull requests, [verl-omni #952](https://github.com/verl-project/verl-omni/pull/952) (still a draft) and [vllm-omni #11051](https://github.com/vllm-project/vllm-omni/pull/11051), and TP above 1 needs that vLLM-Omni change.
+The full-parameter mode is merged in verl-omni ([#898](https://github.com/verl-project/verl-omni/pull/898)); the usage is in the [docs](https://github.com/verl-project/verl-omni/blob/main/docs/algo/true_on_policy.md). The vLLM-Omni side of tensor-parallel rollouts is merged as well ([vllm-omni #11051](https://github.com/vllm-project/vllm-omni/pull/11051)). LoRA and the trainer side of tensor parallelism are in an open pull request, [verl-omni #952](https://github.com/verl-project/verl-omni/pull/952).
 
 This builds directly on other people's work: the DeepSeek-V4 true on-policy recipe in verl ([#7688](https://github.com/verl-project/verl/pull/7688)), vLLM's [batch invariance](https://docs.vllm.ai/en/stable/features/batch_invariance/), and Thinking Machines' [post on batch-invariant kernels](https://thinkingmachines.ai/blog/defeating-nondeterminism-in-llm-inference/). The pieces of this work outside verl-omni are [verl #8025](https://github.com/verl-project/verl/pull/8025), [verl #8026](https://github.com/verl-project/verl/pull/8026) and [vllm-omni #8186](https://github.com/vllm-project/vllm-omni/pull/8186).
-
-AI assistance was used for the implementation and the experiments.

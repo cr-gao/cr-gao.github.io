@@ -1,0 +1,40 @@
+{% if page.collection == 'zh' %}
+  {% assign current = 'zh' %}
+  {% assign en_url = page.url | split: '/zh/' | first | append: '/' %}
+  {% assign zh_url = page.url %}
+{% else %}
+  {% assign current = 'en' %}
+  {% assign en_url = page.url %}
+  {% assign zh_url = page.url | append: 'zh/' %}
+{% endif %}
+<nav class="lang-switch lang-switch-{{ current }}" aria-label="Language">
+  <a href="{{ en_url | relative_url }}" lang="en" hreflang="en">English</a>
+  <a href="{{ zh_url | relative_url }}" lang="zh-CN" hreflang="zh-CN">中文</a>
+</nav>
+<style>
+  .lang-switch {
+    display: flex;
+    justify-content: flex-end;
+    margin: 0 0 1rem;
+  }
+  .lang-switch a {
+    padding: 0.15rem 0.8rem;
+    border: 1px solid var(--global-divider-color);
+    font-size: 0.85rem;
+    color: var(--global-text-color-light);
+    text-decoration: none;
+  }
+  .lang-switch a:first-child {
+    border-radius: 999px 0 0 999px;
+  }
+  .lang-switch a:last-child {
+    border-radius: 0 999px 999px 0;
+    border-left: 0;
+  }
+  .lang-switch-en a:first-child,
+  .lang-switch-zh a:last-child {
+    background: var(--global-theme-color);
+    border-color: var(--global-theme-color);
+    color: var(--global-bg-color);
+  }
+</style>
