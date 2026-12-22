@@ -1,7 +1,7 @@
 ---
 layout: post
 title: "在 verl-omni 里对齐 Qwen3-Omni 的训推 log-prob"
-description: 用同一批 token 排查 Transformers 和 vLLM-Omni 的数值差异，实测全参训练、LoRA 和张量并行 rollout 下的误差与耗时。
+description: 同一个 token 在采样、重算和更新时各有一份 log-prob。以 Qwen3-Omni 为例，分析三次计算产生差异的原因，以及逐位对齐对训练耗时的影响。
 date: 2026-11-30
 categories: deep-dive
 tags: rl-post-training verl vllm numerics
@@ -12,7 +12,13 @@ toc:
 
 {% include lang_switch.liquid %}
 
-用 [verl-omni](https://github.com/verl-project/verl-omni) 给 Qwen3-Omni thinker 做 LoRA 训练时，我在第一步的日志里看到了这两个数。
+在 on-policy 强化学习中，计算损失时用到的旧策略，就是采样这批数据的策略。实际训练时，同一个策略往往有两套实现。
+
+以 [verl-omni](https://github.com/verl-project/verl-omni) 为例。生成回复（rollout）时，[vLLM-Omni](https://github.com/vllm-project/vllm-omni) 根据已有的上下文逐个采样 token。训练时，策略模型（actor）用 Hugging Face Transformers 和 FSDP2 对整条回复重新计算概率。
+
+两个引擎加载了相同的权重，给定相同的上下文，它们为同一个 token 算出的概率也相同吗？
+
+下面是 Qwen3-Omni thinker 一次 LoRA 训练的第一步日志。此时模型参数还没有更新。
 
 ```text
 actor/old_logprobs_mismatch_count
@@ -21,55 +27,64 @@ training/rollout_logprobs_mismatch_count
     29259
 ```
 
-同一批 32,768 个 response token，按第一个指标看，log-prob 全对上了。按第二个看，将近九成都没对上。
+这一批有 32,768 个回复 token。按第一个指标看，所有 token 的对数概率（log-prob）都相同。按第二个指标看，有 29,259 个不同。这两个指标各自在比较什么？
 
-这一步里，同一个 token 的 log-prob 一共算了三次。先是 [vLLM-Omni](https://github.com/vllm-project/vllm-omni) 采到这个 token，记下它的 log-prob。整条 response 生成完，训练端的 actor 用 Hugging Face Transformers 和 FSDP2 重算一遍，存进 `old_log_probs`。等到算 loss，actor 还要再做一次带梯度的前向。
+## 同一个 token 的三份 log-prob {#what-has-to-match}
 
-第一个计数比的是 actor 自己的两次前向。第二个才把 rollout 也算进来，拿采样时记下的数跟 `old_log_probs` 比。这 29,259 处差异，全都出现在第一次参数更新之前。
+在 verl 默认的训练流程中，同一个 token 的 log-prob 会计算三次。
 
-这组实验用的是 48 层模型，rollout 用两张卡做张量并行（TP=2）。打开我在 verl-omni 里加的 `true_on_policy` 再跑，连续 7 步两个计数都是 0，平均每步从 29.37 秒增至 34.18 秒。短回复那组反而快了 1.37 秒，省下的时间跟 [LoRA 怎么合并](#cost)有关。
+1. **采样时**，vLLM-Omni 记录采样到的 token 的 log-prob，存入 `rollout_log_probs`。
+2. **重算时**，actor 一次读入整条序列，将各个回复 token 的 log-prob 存入 `old_log_probs`。
+3. **更新时**，actor 再做一次前向计算，用这次的 log-prob 计算策略损失，并通过反向传播求出参数梯度。
 
-## 旧策略的 log-prob {#what-has-to-match}
+第一个指标比较重算和更新，衡量的是 actor 两次前向的结果是否一致。第二个指标比较采样和重算，衡量的是 rollout 和 actor 的结果是否一致。
 
-以 PPO 为例，单个 token 的概率比是 `exp(log_prob - old_log_prob)`。第一次更新前，新旧策略权重相同，按说这个比值应该是 1。
+上面的实验在两张 H20 上运行，rollout 使用两路张量并行（TP=2），每步生成 32 条长度为 1,024 个 token 的回复。启用 `true_on_policy` 后，连续 7 步共 229,376 个 token 的三份 log-prob 逐位相同。[平均每步耗时](#cost)从 29.37 秒增加到 34.18 秒。
 
-假设 rollout 给某个 token 的概率是 0.1，actor 算出来是 0.2。按 verl 默认的做法，由 actor 重算旧策略，ratio 是 0.2 / 0.2 = 1。可数据是按 0.1 采的。改用 rollout 记录的概率做分母，ratio 又成了 0.2 / 0.1 = 2，权重明明还没动。
+为什么要区分采样和重算？以 PPO 为例，单个 token 的概率比为 `exp(log_prob - old_log_prob)`。假设采样时某个 token 的概率为 0.1，actor 在更新前的两次前向都得到 0.2。用重算结果作分母，概率比为 0.2 / 0.2 = 1。用采样时记录的概率作分母，概率比为 0.2 / 0.1 = 2。两种情况下模型参数都还没有更新。
 
-我在另一组实验里见过比这更大的差距。那次冻结了 MoE 的 experts，rollout 用 TP=1，两边都用 FlashAttention-3，让模型自己决定何时结束生成。连续 5 步，每步约 3,200 到 4,000 个 response token，有 2,345 到 2,902 个对不上。差得最多的那个 token，log-prob 相差 0.79 nat，两个概率的比值约为 2.2。
+另一组实验冻结了 48 层模型中混合专家（MoE）层的所有 expert 权重。rollout 使用 TP=1，遇到结束符就停止生成。两个引擎都使用 FlashAttention-3。连续 5 步中，每步约 3,200 到 4,000 个回复 token，有 2,345 到 2,902 个 log-prob 不同。最大的 log-prob 差值为 0.79 nat，对应的概率之比约为 2.2。
 
-做 on-policy 训练，我希望 actor 眼里的旧策略就是采样用的那个策略。早期用 [4 层小模型](https://github.com/verl-project/verl-omni/issues/637)做实验时，两边概率的相关系数已经有 0.998 了。拿 log-prob 逐个比，8,192 个里一个都没对上。
+差异出现得频繁，并不意味着每次的差异都大。在[一个 4 层模型的实验](https://github.com/verl-project/verl-omni/issues/637)中，两组概率的相关系数为 0.998，但 8,192 个 token 的 log-prob 无一相同。
 
-排查时我干脆把标准定成逐位相同。固定权重版本、token 历史和采样设置，只看有效的 response token。两边的 log-prob 要有相同的 dtype，都是有限值，直接用 `!=` 比，差异数必须为 0。如果像 verl 原来那样先取 `exp` 再比较，`-0.10000000149` 和 `-0.10000000894` 这两个不同的 fp32 数就都会变成 `0.90483743`。
+本文比较的是有效回复 token 的 log-prob。固定权重版本、token 历史和采样设置后，如果两组 log-prob 的 dtype 相同、所有值都有限，且逐元素用 `!=` 比较得到的差异数为 0，就称两组结果逐位一致。直接比较概率可能漏掉一部分差异，因为取指数时也会发生舍入。例如，`-0.10000000149` 和 `-0.10000000894` 是两个不同的 fp32 数，取 `exp` 后都得到 `0.90483743`。
 
-## 只换掉前面那条序列 {#where-the-two-sides-diverge}
+## 同一条序列在不同 batch 中的结果 {#where-the-two-sides-diverge}
 
-先把 vLLM 放到一边。假设要算序列 A 的 log-prob，训练时把它和另一条序列 B 拼成一行，记作 `[B, A]`。下次把它排在 C 后面，变成 `[C, A]`。两次的 attention 都不跨序列，A 能看到的 token 完全一样。
+rollout 每次生成一个 token，actor 则把多条完整的序列拼在一起计算。即使使用同一个引擎，这两种组织输入的方式也可能影响结果。
 
-我把这两组输入都交给 actor 算，A 的 log-prob 最多差了 0.033。
+例如，将序列 A 分别放在 B 和 C 后面，得到 `[B, A]` 和 `[C, A]`。由于 attention 不跨越序列边界，A 中每个 token 能看到的上下文在两次计算中都相同。在 actor 上，A 中同一个 token 的 log-prob 最多相差 0.033。
 
-rollout 逐个 token 做 decode，actor 拿到整条 response 再跟别的样本一起算。两边很难凑出相同的 batch。这里需要的是 batch invariance，也就是一条序列和谁一起算都得到同样的结果。[Thinking Machines 的文章](https://thinkingmachines.ai/blog/defeating-nondeterminism-in-llm-inference/)讲了矩阵形状改变时，kernel 怎么会连加法顺序也一起换掉。
+这种差异可以来自矩阵形状的变化。同一个矩阵乘法，kernel 可能根据输入形状选择不同的分块方式，从而改变浮点数的累加顺序。如果一条序列的计算结果与同一批次中的其他序列无关，就称这个计算具有 [batch invariance](https://thinkingmachines.ai/blog/defeating-nondeterminism-in-llm-inference/)。
 
-我在 vLLM 上打开 `VLLM_BATCH_INVARIANT=1`，把 decode 过的序列再做一次 prefill，256 个 token 全对上了。单独跑一条和放进 32 条的 batch 里跑，结果也一样。verl-omni 里设 `fsdp_config.batch_invariant=true`，actor 就会用上同一套 kernel，rollout 也会收到这个环境变量。
+在 vLLM 中启用 `VLLM_BATCH_INVARIANT=1` 后，将 decode 生成的序列重新作为 prefill 输入，256 个 token 的 log-prob 全部相同。同一条序列单独计算和放在 32 条序列的 batch 中计算，结果也相同。verl-omni 的 `fsdp_config.batch_invariant=true` 会给 actor 启用相应的 kernel，同时为 rollout 设置这个环境变量。
 
-接下来才好逐个算子比。比如要查 RMSNorm，就拿同一份 hidden state 分别喂给两边。直接从两个模型里各抓一份 RMSNorm 的输出，连上一层的误差也会一起算进来。
+## 两个引擎的算子实现 {#aligning-both-sides}
 
-| 同一份输入                                                      | 实测结果                                                                 |
-| --------------------------------------------------------------- | ------------------------------------------------------------------------ |
-| 同步后的权重、embedding、Q/K/V/O 投影、gate 的矩阵乘、`lm_head` | 逐位相同                                                                 |
-| RMSNorm、Q/K norm                                               | 74% 的元素相同。Transformers 在乘权重前就转回了 bf16                     |
-| 残差相加后做 norm                                               | vLLM 的融合 kernel 直接拿还没舍入的 `x + residual` 做归一化              |
-| RoPE                                                            | 73% 的元素相同                                                           |
-| MoE                                                             | 选中的 expert 完全相同。路由权重的舍入时机和 expert 的矩阵乘实现都有差别 |
+比较两个引擎时，可以把同一个算子的输入固定下来。例如，将同一份 hidden state 分别输入 Transformers 和 vLLM 的 RMSNorm，就可以单独考察 RMSNorm 的影响。如果直接比较两次完整前向中这一层的输出，差异还包含了前面各层累积的误差。
 
-## RoPE 频率丢了几位 {#aligning-both-sides}
+| 比较对象                                                        | 相同输入下的结果                                                  |
+| --------------------------------------------------------------- | ----------------------------------------------------------------- |
+| 同步后的权重、embedding、Q/K/V/O 投影、gate 的矩阵乘、`lm_head` | 逐位相同                                                          |
+| RMSNorm、Q/K norm                                               | 74% 的元素相同。Transformers 在乘权重前将归一化结果转回 bf16      |
+| 残差相加和归一化                                                | vLLM 的融合 kernel 在 `x + residual` 舍入到 bf16 前计算归一化结果 |
+| 旋转位置编码（RoPE）                                            | 73% 的元素相同                                                    |
+| MoE                                                             | 选中的 expert 相同。路由权重的舍入时机和 expert 的矩阵乘实现不同  |
 
-我一度以为自己写的 rotary embedding 可以删了。把其他算子都对齐后，单独换回 Transformers 5.19.0 的原版，4 层小模型连跑两步，差异还是 0。
+图 1 总结了两边对齐这些算子的方式。启用 `hf_numerics` 后，vLLM-Omni 的 thinker 按照 Transformers 的顺序计算 RMSNorm、残差相加、RoPE 旋转和 MoE 路由，并在相同的位置舍入。attention 和 MoE experts 则由 actor 直接调用 vLLM 的 kernel。
 
-当时测试脚本用 fp32 加载模型，训练脚本用的是 bf16。把测试也改成 bf16，第一步 1,728 个 token 里有 1,724 个对不上，第二步 1,410 个全没对上。
+<figure class="zd-fig">
+{% include zero_diff/zh/ownership.svg %}
+<figcaption>图 1. 箭头指向作为参照的实现。例如，actor 采用 vLLM 的 attention kernel，rollout 采用 Transformers 的 RMSNorm 运算顺序。</figcaption>
+</figure>
 
-问题出在 `model.to(torch.bfloat16)`。RoPE 的逆频率 `inv_freq` 是个浮点 buffer，跟着权重一起转成了 bf16。等到算旋转角度时再转回 fp32，丢掉的低位也回不来了。rollout 一直保留着原来的 fp32 值。
+**RoPE 的频率和旋转。** RoPE 先根据位置和逆频率计算旋转角度，再用这个角度旋转 Q 和 K。图中这两步分别涉及 actor 和 rollout。
 
-后来我在注册 buffer 时把它存成了 `int32`。
+Transformers 将逆频率 `inv_freq` 保存在浮点 buffer 中。调用 `model.to(torch.bfloat16)` 时，这个 buffer 会随模型权重一起转成 bf16。之后即使在 fp32 下计算角度，输入的逆频率也已经舍入过一次。rollout 则始终保留 fp32 的逆频率。
+
+在一个 4 层模型上，固定其他算子的实现，只改变模型加载时的精度，就可以观察到这一差异。使用 Transformers 5.19.0 自带的 rotary embedding，以 fp32 加载模型时，两步的差异数都是 0。改用训练脚本中的 bf16 加载方式后，第一步的 1,728 个 token 中有 1,724 个 log-prob 不同，第二步的 1,410 个全部不同。
+
+actor 可以用一个整数 buffer 保存 fp32 逆频率的原始比特。
 
 ```python
 inv_freq_bits = inv_freq.float().view(torch.int32)
@@ -77,26 +92,21 @@ inv_freq_bits = inv_freq.float().view(torch.int32)
 freqs = position_ids[..., None].float() * inv_freq_bits.view(torch.float32)
 ```
 
-`view` 只改变对这 32 个比特的解释。模型转 dtype 时会跳过整数 buffer，算角度时再按 fp32 读出来，逐元素乘上位置就行。现在小模型测试也用 bf16 加载。
+`view` 改变的是同一段内存的读取方式。模型转换浮点精度时会跳过整数 buffer，计算角度时再将它视为 fp32。旋转 Q 和 K 时，rollout 使用 `hf_numerics` 中的实现。这里和其他几个需要保留运算顺序的算子都使用 PyTorch 自定义算子，因而 `torch.compile` 不会重新融合内部运算，CUDA graph 仍可捕获它们。
 
-RoPE 还有一步是拿算好的角度去旋转 Q 和 K。这一步我改在了 vLLM-Omni 里，跟 RMSNorm、残差相加和 MoE 路由一起，按 Transformers 的顺序运算和舍入。这几个算子由 thinker 的 `hf_numerics` 选项控制。把它们写成 PyTorch 自定义算子，`torch.compile` 就不会把拆开的运算重新融合，CUDA graph 仍然能捕获它们。
+**Attention。** 实验环境中，Transformers 默认使用 FlashAttention-2，vLLM 在 Hopper 上使用 FlashAttention-3。比较 304 个 token 的最终 log-prob，两边使用各自的默认实现时有 240 个不同，都使用 FlashAttention-2 时有 189 个不同，都使用 FlashAttention-3 时差异数为 0。
 
-<figure class="zd-fig">
-{% include zero_diff/zh/ownership.svg %}
-<figcaption>图 1. 箭头从改动的一侧指向参照的一侧。RoPE 出现了两次，算频率改在 actor，旋转 Q 和 K 改在 rollout。</figcaption>
-</figure>
+actor 通过 `AttentionInterface` 注册 vLLM 使用的 FlashAttention-3 变长序列 kernel。拼接后的 position ID 每次从 0 开始，标记一条新序列的起点。
 
-attention 和 experts 则沿用 vLLM 的 kernel。Transformers 默认用 FlashAttention-2，vLLM 在 Hopper 上选 FlashAttention-3。各用各的，304 个 token 里有 240 个不同。强制 vLLM 也用 FlashAttention-2，还是差了 189 个。我通过 `AttentionInterface` 给 actor 注册了同一个 FlashAttention-3 varlen kernel。打包后每遇到一个从 0 重新开始的 position id，就知道下一条序列从哪里开始。
+**从 logits 到 log-prob。** vLLM 0.33.0 的 V1 sampler 在整个词表上用 fp32 计算 `log_softmax`，再用 `gather` 取出采样 token 对应的值。给定相同的 logits，在 4,096 个 token 上，verl 原有的两种实现与 sampler 分别有 4,096 和 559 个结果不同。actor 采用相同的计算顺序后，差异数为 0。
 
-最后还得核对从 logits 到 log-prob 的这一步。实验用的 vLLM 0.33.0 V1 sampler 先在整个词表上做 fp32 的 `log_softmax`，再用 `gather` 取出采到的 token 对应的那一项。拿 4,096 个 token 测 verl 原来的两种算法，一种全部对不上，另一种有 559 个对不上。actor 也按 sampler 的顺序算，就全对上了。
+## MoE 的前向和反向传播 {#forward-and-gradient}
 
-## 没有 backward 的 MoE kernel {#forward-and-gradient}
+actor 重算旧策略的 log-prob 时，只需要做前向计算。更新模型时，还需要计算损失对参数的梯度。FlashAttention-3 提供了对应的反向实现。vLLM 的 `fused_experts` 只实现了前向计算。
 
-FlashAttention-3 自带 backward，vLLM 的 `fused_experts` 没有。这正好是开头那两次 actor 前向需要区别处理的地方。
+因此，actor 在重算时直接返回 `fused_experts` 的结果。在更新时，注册到 `ExpertsInterface` 的实现会将相同的 hidden state、expert 编号和路由权重再输入 Transformers 的 `grouped_mm`，由后者建立计算图。
 
-重算 `old_log_probs` 时不需要梯度，直接返回 `fused_experts` 的结果就行。算 loss 时，注册到 `ExpertsInterface` 的实现还会把同一份 hidden state、expert 编号和路由权重交给 Transformers 的 `grouped_mm` 再算一次。
-
-下面这个函数把两次计算接起来。调用时，`reference` 是 `grouped_mm` 的输出，`value` 是在 `no_grad` 下算出来的 `fused_experts` 输出。
+在下面的函数中，`value` 是 `fused_experts` 在 `no_grad` 下的输出，`reference` 是 `grouped_mm` 的输出。
 
 ```python
 class _ValueWithGradientOf(torch.autograd.Function):
@@ -111,38 +121,36 @@ class _ValueWithGradientOf(torch.autograd.Function):
         return grad_output, None
 ```
 
-下一层拿到的是 `value`。反向传回来的 `grad_output` 交给第一个参数，于是 autograd 沿 `grouped_mm` 的计算图求导。每个需要梯度的 MoE 层都多算了一遍 experts。
+下一层接收 `value`。反向传播时，函数将上游梯度 `grad_output` 传给 `reference`，autograd 沿 `grouped_mm` 的计算图求导。这里对齐的是前向计算的结果。需要梯度时，每个 MoE 层都会计算两次 expert 的输出。
 
-逐位一致只要求前向的值相同。梯度我单独测过 attention，固定输入和 loss，取 12 个张量跟 Transformers 的 SDPA 实现比较。FlashAttention-3 的相对 L2 误差为 1.4e-3 到 2.0e-2，Transformers 自带的 eager 实现为 2.2e-3 到 3.1e-2。
+attention 的梯度可以单独比较。固定输入和损失函数，以 Transformers 的 SDPA 实现为参照，在 12 个梯度张量上，FlashAttention-3 的相对 L2 误差为 1.4e-3 到 2.0e-2，Transformers 的 eager 实现为 2.2e-3 到 3.1e-2。
 
-## 在哪儿合并 LoRA {#lora}
+## LoRA 的权重合并 {#lora}
 
-全参训练时，我核对过同步后的权重，两边逐位相同。换成 LoRA，光核对基座权重就不够了。
+全参训练时，actor 将权重同步给 rollout，两边使用同一份权重矩阵。使用 LoRA 时，还需要考虑 adapter 在哪一步合并。
 
-我用的是合并式 LoRA。导出时先算出 `W + (B @ A) * scaling`，rollout 拿这份权重做一次 linear。训练时 PEFT 默认算的是 `base(x) + B(A(x)) * scaling`。把括号展开，两边的式子一样，转成 bf16 的地方却不一样。
+例如，设线性层的基座权重为 `W`，LoRA 的两个矩阵为 `A` 和 `B`。PEFT 默认分别计算基座和 adapter 的输出，得到 `base(x) + B(A(x)) * scaling`。使用合并式 LoRA 的 rollout 接收的是 `W + (B @ A) * scaling`，只执行一次线性变换。两种写法在实数运算下等价，bf16 运算中间结果的舍入位置不同。
 
-于是我让 actor 也先合并权重，再做一次 linear。合并留在计算图里，梯度照样能传到 `A` 和 `B`。小模型跑通了。换回 48 层，第一次权重更新后，又有几千个 token 对不上。
+actor 也可以先合并权重，再执行线性变换。合并操作在计算图中，梯度可以传回 `A` 和 `B`。这个改动在小模型上使 log-prob 逐位相同。在 48 层模型上，第一次更新后仍有数千个 token 的结果不同。
 
-我起初怀疑是 FSDP 分片。把 `B @ A` 拆成两份按行算，再拼起来，跟整块算的结果一模一样。换成两个按第 0 维分片的 DTensor，乘积仍然按行分片，也跟整块的结果一样。
+两组实验的一个区别是参数卸载（parameter offload）。48 层模型导出权重时，adapter 的分片在 CPU 上，而 actor 前向时在 GPU 上合并权重。分片方式和计算设备对结果的影响可以分开考察。
 
-跟小模型相比，48 层的训练还开了 parameter offload，导出时 adapter 分片在 CPU 上，前向时却在 GPU 上。我单独拿一个 rank 为 32 的 LoRA，按实际投影的大小算了一次 `(4096, 32) @ (32, 2048)`。
+按行把 `B @ A` 拆成两次矩阵乘法再拼接，结果与整块计算逐位相同。用两个沿第 0 维分片的 DTensor 做同样的实验，结果也相同。固定矩阵形状，改变计算设备，结果如下表所示。这里的 LoRA rank 为 32，矩阵乘法的形状是 `(4096, 32) @ (32, 2048)`。
 
-| `B @ A` 的精度 | CPU 和 GPU 算出的 8,388,608 个元素中，有几个不同 |
+| `B @ A` 的精度 | CPU 和 GPU 结果中不同的元素数（共 8,388,608 个） |
 | -------------- | -----------------------------------------------: |
 | fp32           |                                                0 |
 | bf16           |                                              179 |
 
-我以为把分片搬回 GPU 就行了，改完又跑了一次。第 2 到第 5 步，分别还有 **1,917、2,292、2,103、2,013** 个 token 对不上。那一版我没把权重存下来比，离线实验也没能复现 offload 时的分片布局，原因至今没查清。
+这组对照说明，即使矩阵形状相同，CPU 和 GPU 上的 bf16 矩阵乘法也可能给出不同的结果。不过，在训练中将分片移回 GPU 再合并，第 2 到第 5 步仍分别有 1,917、2,292、2,103 和 2,013 个 token 的 log-prob 不同。这组实验没有保存合并后的权重，离线测试也未复现参数卸载时的分片布局，剩余差异的来源尚未确定。
 
-最后我让导出和前向共用同一段合并代码。先收齐 `W`、`A`、`B`，在训练用的 GPU 上转成前向的 dtype，再合并。这次我把第 0 层的 `q_proj` 和第 1 层的 `o_proj` 存了下来。两个 rank 上，每次前向用的合并权重都跟最近一次导出的逐位相同。去掉调试代码，用 3e-6 和 1e-4 两个学习率各跑一遍，第 2 到第 4 步的计数都是 0。
+现在，权重导出和 actor 前向共用同一个合并函数。它先收集完整的 `W`、`A` 和 `B`，在训练设备上转成前向使用的 dtype，再合并。对第 0 层 `q_proj` 和第 1 层 `o_proj` 的检查显示，两个 rank 上每次前向使用的合并权重都与最近一次导出的权重逐位相同。移除检查代码后，学习率分别为 3e-6 和 1e-4 的两组实验在第 2 到第 4 步的差异数均为 0。
 
-## TP=4 的部分和 {#tensor-parallel-rollouts}
+## 张量并行中的求和顺序 {#tensor-parallel-rollouts}
 
-我做过一个故意配错的对照。rollout 开 TP=4，告诉 actor 对面用的是 TP=2。两步下来，分别有 2,625 和 2,524 个 token 对不上。
+除了权重合并，张量并行也会改变舍入的位置。以 attention 的输出投影 `o_proj` 为例，TP=4 时，每个 rank 负责四分之一的输入特征以及对应的权重，计算出一份 bf16 的部分和。启用 batch invariance 后，vLLM 的 all-reduce 按 rank 顺序用 fp32 累加这四份部分和，再把结果转回 bf16。
 
-拿 attention 的输出投影 `o_proj` 来说，TP=4 时每个 rank 只算输入特征的四分之一，得到一份已经舍入到 bf16 的部分和。vLLM 在 batch invariance 下做 all-reduce，按 rank 顺序把这四份结果转成 fp32 累加，最后再转回 bf16。
-
-如果 actor 把整个输入一次乘完，中途就少了那次 bf16 舍入。分成两份算，舍入的位置也跟分四份不同。所以 actor 按 rollout 的 TP 切分 `o_proj` 和 MoE experts，在本地模拟同样的求和。
+如果 actor 对全部输入特征做一次矩阵乘法，就不会对这四份部分和分别舍入。为了复现 rollout 的计算，actor 按 rollout 的 TP 切分 `o_proj` 和 MoE experts，在本地按相同顺序累加各部分的结果。
 
 ```python
 def _tensor_parallel_sum(partials: list[torch.Tensor]) -> torch.Tensor:
@@ -152,55 +160,65 @@ def _tensor_parallel_sum(partials: list[torch.Tensor]) -> torch.Tensor:
     return total.to(partials[0].dtype)
 ```
 
-Q/K/V 投影、embedding 和 `lm_head` 都不用改。把 actor 的切分数也设成 4，LoRA 跑了 4 步，冻结和训练 experts 各跑了 3 步，10 步全都对上了。机器上 4 张 H20 两两有 NVLink 直连。这个版本的 vLLM 在 TP 大于 2 时需要卡间全互联，才会走固定顺序的 all-reduce。
+Q/K/V 投影、embedding 和 `lm_head` 沿用原有实现。固定 rollout 为 TP=4，actor 按两份计算时，两步分别有 2,625 和 2,524 个 token 的 log-prob 不同。改为四份后，LoRA 训练 4 步，冻结和训练 experts 各 3 步，10 步的差异数均为 0。
 
-## 逐步核对 48 层模型 {#results}
+实验在单机 4 张 H20 上运行，任意两张卡都有 NVLink 直连。在这个版本的 vLLM 中，TP 大于 2 时，固定顺序的 all-reduce 要求 GPU 两两互联。
 
-回到开头那组实验。关掉 `true_on_policy` 时，7 步里每步有 29,259 到 30,302 个 token 不同。开了以后，7 步合计 229,376 个 token，逐个都相同。图 2 中间一栏就是这组数据。
+## 权重更新后的训推一致性 {#results}
+
+参数同步后，rollout 用新权重生成下一批回复，actor 再用这一版参数计算 log-prob。因此，每一步都可以重复前面的比较。
+
+图 2 展示了三组实验的结果。以中间的 LoRA 实验为例，rollout 使用 TP=2，每步生成 32 条回复，每条 1,024 个 token。对照组每步有 29,259 到 30,302 个 token 的 log-prob 不同。启用 `true_on_policy` 后，7 步中两个计数始终为 0。
 
 <figure class="zd-fig">
 {% include zero_diff/zh/mismatch.svg %}
-<figcaption>图 2. rollout TP=2。纵轴是每步 log-prob 不一致的 response token 占比，折线下方标了个数。对照组关掉了两边的 batch invariance，actor 仍用 FlashAttention-3。</figcaption>
+<figcaption>图 2. 每步 log-prob 不同的回复 token 占比。折线下方标出对应的 token 数。对照组关闭了 actor 和 rollout 的 batch invariance，两组都使用 FlashAttention-3。</figcaption>
 </figure>
 
-thinker 共 31.72B 参数，光 experts 就占了 28.99B。早期为了在两张 H20 上跑起来，我冻结了 experts。后来能训练这部分参数了，我又在第 0 层和第 47 层数了一下每次同步有多少个权重变了。
+Qwen3-Omni thinker 的 31.72B 参数中，28.99B 属于 experts。冻结 experts 可以减少显存占用，但也使这部分权重在同步时保持不变。为了验证这些权重更新后的结果，另一组实验允许训练 experts，并统计了第 0 层和第 47 层在三次同步中发生变化的权重比例。
 
-学习率用训练脚本默认的 3e-6，三次同步里，发生变化的 expert 权重只占 1.38% 到 3.92%。把学习率调到 1e-4，这个比例升到 38.8% 到 79.0%，训推 log-prob 仍然相同。再看 TP=2 那次的输出，第一步平均生成 110 个 token，第二步涨到 922 个，第三步每条回复只剩 1 个 token，梯度范数也变成了 0。
+在默认学习率 3e-6 下，发生变化的 expert 权重占 1.38% 到 3.92%。学习率提高到 1e-4 后，这个比例升至 38.8% 到 79.0%。两组的训推 log-prob 均逐位相同。
+
+在学习率为 1e-4、TP=2 的实验中，前三步的平均回复长度分别为 110、922 和 1 个 token，第三步的梯度范数为 0。训推一致性描述的是两个引擎对同一个 token 的打分，在模型输出退化时也可以成立。
 
 {% details 各组实验的步数和差异计数 %}
 
-以下各组均使用 48 层 thinker、H20 和 CUDA graph。表里统计每步有多少个有效 response token 的 log-prob 不同。横线表示这组没有对应的对照数据。
+以下各组均使用 48 层 thinker 和 H20，rollout 启用了 CUDA graph。最后两列分别为开启和关闭 `true_on_policy` 时，每步 log-prob 不同的回复 token 数。横线表示没有对应的对照数据。
 
-| 训练方式                             | Rollout TP | 开启后测了几步 | 开启 |          关闭 |
-| ------------------------------------ | ---------- | -------------- | ---: | ------------: |
-| 全参，冻结 experts，自然长度         | 1          | 5              |    0 |   2,345–2,902 |
-| 全参，冻结 experts，每条 1,024 token | 1          | 5              |    0 |             — |
-| 全参，训练 experts                   | 1、2       | 共 9           |    0 |             — |
-| 全参，训练 experts，阶段间卸载到 CPU | 2          | 5              |    0 |   2,070–2,655 |
-| LoRA，自然长度                       | 1、2       | 各 7           |    0 |   2,259–2,724 |
-| LoRA、冻结 experts、训练 experts     | 4          | 共 10          |    0 |             — |
-| 上述三种，每条 1,024 token           | 2          | 各 7           |    0 | 29,259–30,438 |
+| 训练方式                             | Rollout TP | 测量步数（开启） | 开启 |          关闭 |
+| ------------------------------------ | ---------- | ---------------- | ---: | ------------: |
+| 全参，冻结 experts，自然长度         | 1          | 5                |    0 |   2,345–2,902 |
+| 全参，冻结 experts，每条 1,024 token | 1          | 5                |    0 |             — |
+| 全参，训练 experts                   | 1、2       | 共 9             |    0 |             — |
+| 全参，训练 experts，阶段间卸载到 CPU | 2          | 5                |    0 |   2,070–2,655 |
+| LoRA，自然长度                       | 1、2       | 各 7             |    0 |   2,259–2,724 |
+| LoRA、冻结 experts、训练 experts     | 4          | 共 10            |    0 |             — |
+| 上述三种，每条 1,024 token           | 2          | 各 7             |    0 | 29,259–30,438 |
 
 {% enddetails %}
 
-## 短回复省下的 1.37 秒 {#cost}
+## 生成时间和训练步耗时 {#cost}
 
-最初测短回复，日志里的生成时间总是 2.03 秒、4.03 秒。原来 trainer 默认每 2 秒才查一次 rollout 有没有完成。举例来说，即使两次生成实际只用了 1.99 秒和 2.01 秒，trainer 也可能在第 2 秒和第 4 秒才分别收到结果。
+一个训练步包括生成回复、重算旧策略的 log-prob、更新 actor 和同步权重。启用 `true_on_policy` 会同时改变生成时使用的 kernel 和 LoRA 权重的合并方式。这两项在一个训练步里各占多少时间，取决于回复长度。
 
-我把轮询间隔改成 0.05 秒，重跑了下面几组。每步 16 个 prompt，每个采样两次。自然结束时每步约 3,300 个 response token，强制每条生成 1,024 个时每步正好 32,768 个。
+图 3 中，每步有 16 个 prompt，每个 prompt 采样两次。允许模型自然结束生成时，每步约有 3,300 个回复 token。固定每条回复为 1,024 个 token 时，每步有 32,768 个。
 
 <figure class="zd-fig">
 {% include zero_diff/zh/step_time.svg %}
-<figcaption>图 3. 整步耗时按阶段拆分。rollout TP=2，每种配置跑一次，取第 2 到第 7 步的平均。前三组用两张 H20，rollout 常驻显存。最后一组用四张 H20，训练和生成轮流占用显存，用右侧刻度。</figcaption>
+<figcaption>图 3. 各阶段的平均耗时。rollout 使用 TP=2，每种配置运行一次，取第 2 到第 7 步的平均值。前三组使用两张 H20，rollout 常驻显存。最后一组使用四张 H20，训练和生成交替占用显存，这一组使用单独的时间刻度。</figcaption>
 </figure>
 
-看最左边的 LoRA。开了 `true_on_policy`，生成从 1.81 秒增加到 3.32 秒，整步却从 12.57 秒降到了 11.20 秒。缩短最多的是权重同步，从 6.40 秒降到了 3.96 秒。
+**回复自然结束时**，LoRA 的生成时间从 1.81 秒增加到 3.32 秒，权重同步时间从 6.40 秒降至 3.96 秒。生成多用的 1.51 秒，小于同步节省的 2.44 秒。计入重算和更新后，每步从 12.57 秒降至 11.20 秒，缩短了 1.37 秒。
 
-我另跑了一次，把同步拆开计时。默认导出时，PEFT 在各个 rank 的分片上合并 adapter，平均花 2.62 秒。换成前面为了对齐数值写的那段代码，在 GPU 上用 bf16 合并完整权重，只花了 0.42 秒。光合并就省了 2.20 秒，够抵掉生成多花的时间。换成没有 adapter 要合并的全参训练，冻结 experts，同样是短回复，整步从 10.53 秒增加到 11.93 秒。
+另一组实验单独测量了权重同步的各个环节。其中，合并 LoRA 权重的耗时减少了 2.20 秒。PEFT 在各个 rank 的分片上合并 adapter，平均耗时 2.62 秒。在 GPU 上以 bf16 合并完整权重，平均耗时 0.42 秒。没有 adapter 的全参训练中，冻结 experts，使用相同的短回复设置，每步从 10.53 秒增加到 11.93 秒。
 
-再看每条生成 1,024 个 token 的 LoRA。生成多花了 10.42 秒，整步多花了 4.81 秒，增幅 16%。如果把两边的权重同步时间都扣掉，增幅就是 35%。同样的长度，冻结 experts 的全参训练每步多花 20%。四张卡上训练 experts 的那组，参数和优化器状态要在阶段之间卸载到 CPU，光重算、更新和同步就占了 62 到 68 秒，整步增幅只有 5%。
+**每条回复固定为 1,024 个 token 时**，LoRA 的生成时间增加了 10.42 秒，整步增加了 4.81 秒，增幅为 16%。如果从两组中都扣除权重同步时间，增幅为 35%。
 
-{% details 各阶段耗时，单位为秒 %}
+在相同的回复长度下，冻结 experts 的全参训练每步耗时增加了 20%。训练 experts 的四卡实验在阶段之间把参数和优化器状态卸载到 CPU，重算、更新和同步合计占用 62 到 68 秒。生成时间从 9.90 秒增至 19.84 秒，整步从 78.24 秒增至 82.41 秒，增幅为 5%。
+
+{% details 各阶段耗时和计时方法 %}
+
+下表单位为秒。trainer 默认每 2 秒检查一次 rollout 是否完成。假设两次生成分别需要 1.99 秒和 2.01 秒，trainer 可能分别在第 2 秒和第 4 秒才收到结果。早期实验中记录的 2.03 秒和 4.03 秒包含了这段等待时间。图 3 和下表将轮询间隔缩短到了 0.05 秒。
 
 | 负载                                   | 配置               |  整步 |  生成 |  重算 |  更新 |  同步 |
 | -------------------------------------- | ------------------ | ----: | ----: | ----: | ----: | ----: |
@@ -215,36 +233,40 @@ thinker 共 31.72B 参数，光 experts 就占了 28.99B。早期为了在两张
 | 训练 experts，1,024 token，CPU offload | 关                 | 78.24 |  9.90 | 19.76 | 26.09 | 22.22 |
 |                                        | 开                 | 82.41 | 19.84 | 17.69 | 23.45 | 21.14 |
 
-还有几组短回复只测过默认的 2 秒轮询。TP=1 时，LoRA 开关都是 12.89 秒，冻结 experts 的全参训练从 10.70 秒变为 14.48 秒。TP=2、训练 experts 且阶段间卸载到 CPU 时，从 56.29 秒变为 55.61 秒，单步耗时在 54.0 到 57.4 秒之间。
+另外几组使用默认的 2 秒轮询间隔，均允许回复自然结束。TP=1 时，LoRA 两组每步都是 12.89 秒，冻结 experts 的全参训练从 10.70 秒增至 14.48 秒。TP=2 时，训练 experts 并在阶段间卸载到 CPU，每步平均耗时从 56.29 秒变为 55.61 秒，单步耗时在 54.0 到 57.4 秒之间。
 
 {% enddetails %}
 
-我还单独测了 TP=2 的 rollout。32 个请求各生成 512 个 token，预热后取 4 次平均。默认吞吐是 3,243 tokens/s，只开 batch invariance 就降到了 1,749 tokens/s，再开 `hf_numerics` 是 1,497 tokens/s。大部分吞吐损失在只开 batch invariance 时就已经出现了。
+单独测试 rollout 可以进一步区分 batch invariance 和 `hf_numerics` 的影响。TP=2，32 个请求各生成 512 个 token，预热后取 4 次平均。默认吞吐为 3,243 tokens/s。启用 batch invariance 后降至 1,749 tokens/s，在此基础上再启用 `hf_numerics` 后为 1,497 tokens/s。
 
-至于 experts 多算一遍的开销，表里看不出来。四组里 actor 更新的平均耗时反而都短了一些。我没有单独测出这次额外前向花了多久。
+四组实验中，actor 更新阶段的平均耗时均有所下降。这个阶段包含整个模型的前向和反向传播，无法从总时间中单独估计 MoE experts 额外一次前向的开销。
 
-## 升级 vLLM 后的回归 {#keeping-it-at-zero}
+## vLLM 版本与 log-prob 计算 {#keeping-it-at-zero}
 
-**12 月补记。** 升级 vLLM 后，开头的两个计数又分开了。
+**2026 年 12 月补记**
 
-我用来做回归测试的是一个随机初始化的小 thinker，在两张 GPU 上跑两步，中间检查梯度范数非零，做一次参数更新和权重同步。前面测整步耗时用的是 vLLM 0.33.0，在这个版本上用 TP=2 跑测试，两步都是 0。换到 0.35.0，分别有 120 和 136 个 token 不同，最大差只有 4.77e-7。actor 自己那两遍依然完全相同。
+前面的实验使用 vLLM 0.33.0。这个版本的 V1 sampler 和 0.35.0 中的 V2 sampler 使用不同的 kernel 计算 log-prob。即使模型输出的 logits 完全相同，这一步也可能产生差异。
 
-这次可以直接从 logits 开始复现。新版 V2 sampler 用 Triton 分块算 log-prob。我随机生成了 2,048 行 bf16 logits，词表大小 151,936。每行采一个 token，把新 kernel 算出来的 log-prob 跟原来的 fp32 `log_softmax` 加 `gather` 一比，有 334 行不同。让 actor [也调用 V2 sampler 的 kernel](https://github.com/verl-project/verl/pull/9208)，在 0.35.0 上重跑，48 层 TP=2 的 LoRA 4 步、冻结 experts 的全参训练 3 步，计数又都是 0。
+回归测试在两张 GPU 上用一个随机初始化的小模型训练两步，检查中间的梯度范数非零，并执行参数更新和权重同步。TP=2 时，0.33.0 上两步的差异数均为 0。换成 0.35.0 后，actor 的两次前向仍然一致，rollout 和 actor 在两步中分别有 120 和 136 个 token 的结果不同，最大差值为 4.77e-7。
 
-CI 里的 CPU 测试只比 RMSNorm、残差、RoPE 和路由，测不到这种 GPU kernel 的变化。
+V2 sampler 用 Triton 分块计算 log-prob。给定同一组随机生成的 bf16 logits，词表大小为 151,936，每行采样一个 token。比较 V2 的计算结果和原来的 fp32 `log_softmax` 加 `gather`，2,048 行中有 334 行结果不同。
 
-现在换环境，我会先关掉 `bypass_mode` 跑两步，确认开头两项都是 0，再打开它。这样可以直接拿 rollout 的结果当 `old_log_probs`，省掉一次 actor 前向。图 3 的两组 LoRA 每步分别省了 1.14 秒和 1.64 秒，长回复那组相对基线的额外开销从 16% 降到了 11%。跳过重算后，第二个计数也就没法算了，日志里少这一项和它等于 0 是两回事。
+让 [actor 使用 V2 sampler 的 kernel](https://github.com/verl-project/verl/pull/9208) 后，在 vLLM 0.35.0 和 TP=2 下重新测试 48 层模型。LoRA 训练 4 步，冻结 experts 的全参训练 3 步，差异数均为 0。CPU 测试比较的是 RMSNorm、残差、RoPE 和路由，无法覆盖这个 GPU kernel 的变化。
 
 ## 实验范围 {#not-tested}
 
-逐位比较只覆盖实际采到的 token，没有逐项检查整个词表的概率。实验用的是模拟的纯文本数据，多数组合只跑了一次，最长也只有几步。逐位一致对真实任务的收敛有没有帮助，我还没有数据。
+逐位比较覆盖的是实际采到的 token。一个 token 的 log-prob 相同，并不意味着整个词表中每个 token 的概率都经过了验证。
 
-这些测试都在 Hopper 上跑。用的虽然是 Qwen3-Omni，走的只有 thinker 的文本路径。batch 带图像、音频或视频特征时，当前实现会报错。
+这些实验使用 Hopper GPU 和模拟的纯文本数据，覆盖 Qwen3-Omni thinker 的文本路径。输入包含图像、音频或视频特征时，当前实现会报错。大多数组合只运行一次，每次训练数步，未评估逐位一致对真实任务收敛的影响。
 
 ## 代码和配置 {#status-and-thanks}
 
-全参训练、TP=1 的实现已合入 [verl-omni #898](https://github.com/verl-project/verl-omni/pull/898)。设置 `actor_rollout_ref.model.true_on_policy=true` 即可选用这套实现。实验用同步 trainer，设 `temperature=1`、`top_p=1`、`top_k=-1`，关闭 prefix caching。其余参数见[配置文档](https://github.com/verl-project/verl-omni/blob/main/docs/algo/true_on_policy.md)，启动时会一次列出不符合要求的配置。
+[verl-omni #898](https://github.com/verl-project/verl-omni/pull/898) 提供了 TP=1 的全参训练实现，开关为 `actor_rollout_ref.model.true_on_policy=true`。实验使用同步 trainer，设置 `temperature=1`、`top_p=1`、`top_k=-1`，关闭 prefix caching。其余设置见[配置文档](https://github.com/verl-project/verl-omni/blob/main/docs/algo/true_on_policy.md)。
 
-rollout 的 TP 支持已合入 [vLLM-Omni #11051](https://github.com/vllm-project/vllm-omni/pull/11051)。本文用到的 LoRA 和 actor 侧 TP 实现在 [verl-omni #952](https://github.com/verl-project/verl-omni/pull/952)，还没合入主分支。
+验证新配置时，保留旧策略重算（`bypass_mode=false`），就可以同时观察开头的两个指标。当采样和重算的结果一致时，可以直接将 `rollout_log_probs` 作为 `old_log_probs`。启用 `bypass_mode` 会省去一次 actor 前向，采样和重算之间的差异计数也随之消失。
 
-实现时我参考了 verl 的 [DeepSeek-V4 true on-policy 训练脚本](https://github.com/verl-project/verl/pull/7688)和 vLLM 的 [batch invariance](https://docs.vllm.ai/en/stable/features/batch_invariance/)。rollout 和 actor 的对比见 [verl #8025](https://github.com/verl-project/verl/pull/8025)，actor 两次前向的对比和 batch invariance 见 [verl #8026](https://github.com/verl-project/verl/pull/8026)，`hf_numerics` 见 [vLLM-Omni #8186](https://github.com/vllm-project/vllm-omni/pull/8186)。
+图 3 的两组 LoRA 实验中，跳过重算后，每步耗时分别缩短了 1.14 秒和 1.64 秒。每条回复为 1,024 个 token 时，相对于对照组的额外开销从 16% 降至 11%。
+
+rollout 的 TP 支持已合入 [vLLM-Omni #11051](https://github.com/vllm-project/vllm-omni/pull/11051)。截至本文更新时，包含 LoRA 和 actor 侧 TP 实现的 [verl-omni #952](https://github.com/verl-project/verl-omni/pull/952) 仍在评审中。
+
+相关实现包括 verl 的 [DeepSeek-V4 true on-policy 训练脚本](https://github.com/verl-project/verl/pull/7688)和 vLLM 的 [batch invariance](https://docs.vllm.ai/en/stable/features/batch_invariance/)。[verl #8025](https://github.com/verl-project/verl/pull/8025) 比较 rollout 和 actor 的 log-prob，[verl #8026](https://github.com/verl-project/verl/pull/8026) 比较 actor 两次前向的结果并支持 batch invariance。[vLLM-Omni #8186](https://github.com/vllm-project/vllm-omni/pull/8186) 提供了 `hf_numerics`。
