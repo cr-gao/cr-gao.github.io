@@ -170,7 +170,7 @@ The rollout engine runs a decoding step for each token it generates. The actor m
 
 Once sampling and recomputation agree bit for bit, the trainer can use `rollout_log_probs` directly as `old_log_probs` and skip one actor forward pass. Enabling `bypass_mode` brought step time for long responses down to 32.54 seconds, reducing the overhead from 16% to 11%.
 
-**Training the experts.** The third group keeps the expert weights fixed and updates the rest of the model. The fourth updates the experts too. To fit the model and optimizer state on four H20s, the trainer offloads parameters and optimizer state to host memory between phases. With `true_on_policy` enabled, recomputation, the actor update and weight sync together take 62.28 seconds in this group, up from 12.96 seconds with frozen experts.
+**Training the experts.** The third group keeps the expert weights fixed and updates the rest of the model. The fourth updates the experts too. To fit the model and optimizer state on four H20s, the trainer offloads parameters and optimizer state to host memory between phases. With `true_on_policy` enabled, recomputation, the actor update and weight sync together take 62.3 seconds in this group, up from 13.0 seconds with frozen experts.
 
 **Why did the actor get faster?** In the long-response LoRA run, recomputation fell from 2.52 to 1.84 seconds and the update from 8.56 to 6.62 seconds. The extra expert pass adds work, but both phases also compute log-probs. A separate actor profile showed 4,198 calls to `log_softmax` in one baseline update. The V1-compatible path applies `log_softmax` to a block of rows at a time, cutting that per-row overhead in both phases.
 
