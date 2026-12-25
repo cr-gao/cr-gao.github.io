@@ -176,9 +176,36 @@ rollout 每生成一个 token 都要执行一次解码，而 LoRA 权重每次�
 
 **多算一次 experts，为什么 actor 的更新用时更短？** 以长回复的 LoRA 训练为例，重算从 2.52 秒缩短到 1.84 秒，更新从 8.56 秒缩短到 6.62 秒。这两个阶段都要计算 log-prob。另一组训练的 profiler 记录里，对照组逐行计算 log-prob，一次更新调用了 4,198 次 `log_softmax`。对齐 V1 sampler 后，actor 每次调用都能处理多行，重算和更新都减少了逐行调用的开销。
 
+## 不改变结果的 rollout kernel {#rollout-kernels}
+
+图 3 中多出来的生成时间花在哪里？rollout 的 profile 指向 batch-invariant 模式换上的两个 kernel。
+
+第一个是稠密矩阵乘。设置 `VLLM_BATCH_INVARIANT=1` 后，vLLM 让所有未量化的线性层走 Triton kernel，不再调用 cuBLAS。解码 batch 为 32 个 token 时，attention 输出投影的一次调用在 Triton kernel 上耗时 77 微秒，在 cuBLAS 上是 10 微秒。
+
+第二个是 fused MoE kernel。batch-invariant 模式固定了它的 tile 大小，把分到每个 expert 的行数补齐到 64 的倍数。32 个 token、每个 token 选 8 个 expert，一共 256 行分给 128 个 expert，平均每个 expert 只有两行。
+
+rollout 要和 actor 逐位一致，需要这两个选择吗？actor 的 `nn.Linear` 本来就调用 `F.linear`，走的是 cuBLAS。在 Hopper 上，batch-invariant 模式会关闭 cuBLAS 的 split-K。在这个设置下，用 thinker 各个投影的形状测试，batch 大小从 1 到 20,000 取 26 个值，`F.linear` 对同一行给出的结果每一位都相同，也和 Triton kernel 的结果逐位一致。rollout 因此可以和 actor 调用同一个函数。
+
+experts 这边，12 组 tile 配置在 1 到 4,096 之间的 15 个 batch 大小上给出的结果完全相同。不超过 256 个 token 时，16 行的 tile 比默认的 64 行快，256 个 token 时每次调用是 503 微秒对 631 微秒，再大就更慢。rollout 只在 batch 不超过 256 个 token 时使用它。
+
+[verl-omni #1203](https://github.com/verl-project/verl-omni/pull/1203) 实现了这两处改动，vLLM 和 vLLM-Omni 都不用修改。它继承 vLLM-Omni 的 thinker 类，替换 attention 投影和 LM head 的线性方法，以及 MoE block 的前向。vLLM 通过插件入口加载这个类，开启 `true_on_policy` 后由 rollout adapter 选用。
+
+按 batch 大小做的判断写在 custom op 内部。写在模块的 `forward` 里时，TP=1 的 rollout 停在每秒 1,199 个 token，和只改线性层时一样。把判断移进 op 后，吞吐升到每秒 1,567 个 token。
+
+<figure class="zd-fig">
+{% include zero_diff/zh/step_time_kernels.svg %}
+<figcaption>图 4. 两张 H20 上，每步 16 个 prompt，每个采样两次，取第 2 到第 7 步的平均耗时。rollout TP=2，vLLM 0.35.0。B 使用 vLLM-Omni 的 thinker 类，C 使用继承它的新类。每根柱子对应一次训练。对照组关闭 true_on_policy 和 batch invariance。</figcaption>
+</figure>
+
+**长回复。** 在回复固定为 1,024 个 token 的 LoRA 训练中，生成耗时从 21.03 秒降到 15.85 秒，对照组是 10.80 秒。整步耗时从 33.77 秒降到 28.64 秒，对照组是 29.74 秒。再开启 `bypass_mode`，每步用时 26.76 秒。冻结 experts 的那组，整步耗时从 34.01 秒降到 29.19 秒，对照组是 28.12 秒。
+
+**短回复。** 回复为自然长度时，生成耗时从 3.26 秒降到 2.83 秒，整步耗时从 10.92 秒降到 10.49 秒。
+
+生成仍比对照组慢。RMSNorm、RoPE 和路由按 Transformers 的运算顺序实现，各自是独立的 custom op。在 TP=1 的 rollout profile 里，这些小 kernel 启动了 323,011 次，共耗时 616 毫秒，对照组是 66,790 次、162 毫秒。
+
 ## 在 verl-omni 中启用逐位对齐 {#status-and-thanks}
 
-Qwen3-Omni thinker 的[配置文档](https://github.com/verl-project/verl-omni/blob/main/docs/algo/true_on_policy.md)介绍了 [TP=1 的全参训练](https://github.com/verl-project/verl-omni/pull/898)。本文的 LoRA 和 actor 侧 TP 使用了仍在评审中的 [verl-omni #952](https://github.com/verl-project/verl-omni/pull/952)。rollout 的 TP 大于 1 时，还需要 [vLLM-Omni #11051](https://github.com/vllm-project/vllm-omni/pull/11051) 的支持。
+Qwen3-Omni thinker 的[配置文档](https://github.com/verl-project/verl-omni/blob/main/docs/algo/true_on_policy.md)介绍了 [TP=1 的全参训练](https://github.com/verl-project/verl-omni/pull/898)。本文的 LoRA 和 actor 侧 TP 使用了仍在评审中的 [verl-omni #952](https://github.com/verl-project/verl-omni/pull/952)。rollout 的 TP 大于 1 时，还需要 [vLLM-Omni #11051](https://github.com/vllm-project/vllm-omni/pull/11051) 的支持。图 4 中的 rollout kernel 来自 [verl-omni #1203](https://github.com/verl-project/verl-omni/pull/1203)，只对 thinker-only 的 rollout 生效。
 
 在 Hopper GPU 上训练纯文本时，使用未量化的 Triton MoE 后端（`--moe-backend triton`），同时设置 `actor_rollout_ref.model.true_on_policy=true` 和 `actor_rollout_ref.actor.fsdp_config.batch_invariant=true`。LoRA 训练还需要使用 FSDP2，并设置 `actor_rollout_ref.model.lora.merge=true`。
 
